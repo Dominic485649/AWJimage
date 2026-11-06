@@ -361,6 +361,95 @@ int verify_memory_budget_unlock() {
   return 0;
 }
 
+int verify_fixed_size_inputs() {
+  using Role = slint::language::AccessibleRole;
+  slint::testing::init();
+  for (const float scale : {1.0f, 1.5f}) for (const int theme : {1, 2})
+    for (const bool english : {false, true}) {
+      auto app = AwjStudio::create();
+      if (!slint::select_bundled_translation(english ? "en" : "")) return fail("尺寸互斥测试翻译缺失。");
+      app->set_theme_index(theme); app->set_language_index(english ? 1 : 0);
+      app->window().window_handle().set_const_scale_factor(scale);
+      app->set_selected_page(0); app->set_format_index(1); app->set_menu_format_index(1);
+      for (const int page : {0, 1}) for (const float width : {800.0f, 1800.0f}) {
+        app->set_parameter_preset_index(page);
+        const slint::PhysicalSize size{{static_cast<std::uint32_t>(std::lround(width * scale)),
+                                        static_cast<std::uint32_t>(std::lround(2000 * scale))}};
+        app->window().set_size(size); app->show();
+        if (app->window().size().width != size.width || std::fabs(app->window().scale_factor() - scale) > 0.001f)
+          return fail("尺寸互斥测试的实际窗口缩放不符。");
+        const auto dimensions = [&](const std::array<const char*, 4>& values) {
+          if (page) {
+            app->set_menu_max_width_text(values[0]); app->set_menu_max_height_text(values[1]);
+            app->set_menu_max_long_edge_text(values[2]); app->set_menu_max_short_edge_text(values[3]);
+          } else {
+            app->set_max_width_text(values[0]); app->set_max_height_text(values[1]);
+            app->set_max_long_edge_text(values[2]); app->set_max_short_edge_text(values[3]);
+          }
+        };
+        const auto percent = [&](const char* value) {
+          if (page) app->set_menu_scale_percent_text(value); else app->set_scale_percent_text(value);
+        };
+        const auto mode = [&](int value) {
+          if (page) app->set_menu_size_limit_index(value); else app->set_size_limit_index(value);
+        };
+        const auto check = [&](bool dimension_enabled, bool percent_enabled) {
+          slint::private_api::testing::mock_elapsed_time(1);
+          const std::array zh{"宽度", "高度", "长边", "短边", "缩放比例"};
+          const std::array en{"Width", "Height", "Long edge", "Short edge", "Scale percent"};
+          for (std::size_t i = 0; i < zh.size(); ++i) {
+            const auto field = find_one(app, english ? en[i] : zh[i], Role::TextInput);
+            const bool expected = i == 4 ? percent_enabled : dimension_enabled;
+            if (!field || field->accessible_enabled() != std::optional{expected})
+              return fail(std::format("尺寸互斥状态错误：scale={} theme={} language={} page={} width={} field={} expected={}",
+                  scale, theme, english ? "en" : "zh", page, width, en[i], expected));
+            if (field->size().width <= 0 || field->absolute_position().x < 0 ||
+                field->absolute_position().x + field->size().width > width + 1)
+              return fail("尺寸互斥输入框在宽窄布局中被裁切。");
+          }
+          return 0;
+        };
+        dimensions({"", "", "", ""}); percent(""); mode(4);
+        if (check(true, true)) return 1;
+        for (std::size_t i = 0; i < 4; ++i) {
+          std::array<const char*, 4> values{"", "", "", ""}; values[i] = "512";
+          dimensions(values);
+          if (check(true, false)) return 1;
+          dimensions({"", "", "", ""});
+          if (check(true, true)) return 1;
+        }
+        percent("200.5");
+        if (check(false, true)) return 1;
+        app->set_running(true);
+        if (check(false, false)) return 1;
+        app->set_running(false);
+        if (check(false, true)) return 1;
+        percent("");
+        if (check(true, true)) return 1;
+        for (const int manual : {2, 3}) {
+          mode(manual); dimensions({"512", "256", "512", "256"}); percent("200.5");
+          if (check(true, true)) return 1;
+        }
+        mode(4);
+        if (check(true, false) || !(page ? app->get_menu_scale_percent_text() : app->get_scale_percent_text()).empty())
+          return fail("从组合缩放切换固定尺寸时没有清除冲突比例。");
+        dimensions({"", "", "", ""}); mode(3); percent("25"); mode(4);
+        if (check(false, true) || (page ? app->get_menu_scale_percent_text() : app->get_scale_percent_text()) != "25")
+          return fail("切换固定模式丢弃了单独填写的比例。");
+        dimensions({"512", "", "", ""}); percent("100");
+        if (check(true, false)) return 1;
+        dimensions({"", "", "", ""});
+        if (check(false, true)) return 1;
+        percent("");
+        if (check(true, true)) return 1;
+        std::printf("fixed-size-inputs scale=%.2f theme=%d language=%s page=%d width=%.0f passed\n",
+            double(scale), theme, english ? "en" : "zh", page, double(width));
+      }
+      app->hide();
+    }
+  return 0;
+}
+
 int verify_template_token_layout(const slint::ComponentHandle<AwjStudio>& app,
                                  float window_width, bool english) {
   app->window().set_size(slint::LogicalSize({window_width, 560.0f}));
@@ -630,6 +719,40 @@ int verify_chroma_popup(const slint::ComponentHandle<AwjStudio>& app,
   return 0;
 }
 
+int verify_size_matrix(const slint::ComponentHandle<AwjStudio>& app) {
+  using Role = slint::language::AccessibleRole;
+  for (const bool english : {false, true}) {
+    if (!slint::select_bundled_translation(english ? "en" : "")) return fail("尺寸参数翻译缺失。");
+    app->set_language_index(english ? 1 : 0);
+    for (const int page : {0, 1}) {
+      app->set_selected_page(0); app->set_parameter_preset_index(page);
+      app->set_format_index(1); app->set_menu_format_index(1);
+      for (const float width : {1000.0f, 1800.0f}) {
+        app->window().set_size(slint::LogicalSize({width, 2000.0f}));
+        for (int mode = 0; mode < 5; ++mode) {
+          if (page) { app->set_menu_scale_percent_text("200.5"); app->set_menu_size_limit_index(mode); }
+          else { app->set_scale_percent_text("200.5"); app->set_size_limit_index(mode); }
+          slint::private_api::testing::mock_elapsed_time(1);
+          const std::array zh{"宽度", "高度", "长边", "短边", "缩放比例"};
+          const std::array en{"Width", "Height", "Long edge", "Short edge", "Scale percent"};
+          for (std::size_t i = 0; i < zh.size(); ++i) {
+            const auto field = find_one(app, english ? en[i] : zh[i], Role::TextInput);
+            if (field.has_value() != (mode >= 2)) return fail("新尺寸模式字段显隐错误。");
+            if (field && (field->size().width <= 0 || field->absolute_position().x < 0 ||
+                field->absolute_position().x + field->size().width > width + 1)) return fail("尺寸参数在宽窄布局中被裁切。");
+          }
+          if (mode == 4 && (page ? app->get_menu_scale_percent_text() : app->get_scale_percent_text()) != "200.5")
+            return fail("固定模式丢弃了单独填写的比例。");
+        }
+      }
+    }
+  }
+  app->window().set_size(slint::LogicalSize({1220.0f, 2000.0f}));
+  app->set_size_limit_index(0); app->set_menu_size_limit_index(0);
+  app->set_scale_percent_text(""); app->set_menu_scale_percent_text("");
+  return 0;
+}
+
 int verify_parameter_matrix(const slint::ComponentHandle<AwjStudio>& app) {
   using Role = slint::language::AccessibleRole;
   app->window().set_size(slint::LogicalSize({1220.0f, 2000.0f}));
@@ -715,6 +838,7 @@ int verify_parameter_matrix(const slint::ComponentHandle<AwjStudio>& app) {
       }
     }
   }
+  if (const int result = verify_size_matrix(app)) return result;
   slint::select_bundled_translation("");
   app->set_language_index(0);
   app->set_format_index(0);
@@ -2043,6 +2167,7 @@ int verify_queue_menu_animation(const slint::ComponentHandle<AwjStudio>& app,
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view{argv[1]} == "--memory-budget-unlock") return verify_memory_budget_unlock();
+  if (argc == 2 && std::string_view{argv[1]} == "--fixed-size-inputs") return verify_fixed_size_inputs();
   if (const int result = verify_native_file_payload(); result != 0) return result;
   if (const int result = verify_shared_string_clearing(); result != 0) {
     return result;

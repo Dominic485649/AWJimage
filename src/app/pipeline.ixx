@@ -1,6 +1,7 @@
 module;
 #include "../core/work_memory_admission.h"
 #include "../core/hdr_cost.h"
+#include "../core/lanczos_resample.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -244,6 +245,11 @@ ImageMemoryEstimate estimated_regular_memory(
     return estimate;
   }
 
+  const auto geometry = plan_image_geometry(dimensions.width, dimensions.height, cfg);
+  if (!geometry) {
+    estimate.bytes = UINT64_MAX; estimate.profile = "geometry-invalid"; return estimate;
+  }
+  const bool physical_resize = geometry->changes();
   const auto display_pixels = multiply(dimensions.width, dimensions.height);
   // 裁切后的显示尺寸可能远小于完整解码画布；像素存储画像仍包含完整 coded canvas。
   const auto storage_pixel_bytes = dimensions.source_bit_depth > 8 ? 8u : 4u;
@@ -258,14 +264,17 @@ ImageMemoryEstimate estimated_regular_memory(
   const bool sdr = dimensions.source_dynamic_range == ImageDynamicRangeHint::sdr &&
                    !dimensions.source_has_gain_map;
   const bool sdr8 = sdr && known_depth && dimensions.source_bit_depth <= 8;
-  const bool possible_alpha = dimensions.source_has_alpha || !known_depth ||
+  const bool source_possible_alpha = dimensions.source_has_alpha || !known_depth ||
                              dimensions.source_dynamic_range == ImageDynamicRangeHint::unknown;
+  const bool possible_alpha = source_possible_alpha || (geometry->pads() && cfg.output_format != OutputFormat::jpgli &&
+      cfg.alpha_policy != AlphaModePolicy::off);
   const bool visual_quality = cfg.visual_quality.has_value() && !grid;
-  const bool native_sdr420 = sdr8 && !possible_alpha && dimensions.opaque_sdr8_yuv420;
+  const bool native_sdr420_source = sdr8 && !source_possible_alpha && dimensions.opaque_sdr8_yuv420;
+  const bool native_sdr420 = native_sdr420_source && !physical_resize;
   const auto native420 = add(n, multiply(multiply((static_cast<std::uint64_t>(dimensions.width) + 1) / 2,
       (static_cast<std::uint64_t>(dimensions.height) + 1) / 2), 2));
   const auto fallback_source = sdr && known_depth
-      ? (native_sdr420 ? native420 : multiply(n, dimensions.source_bit_depth > 8 ? 8 : 4))
+      ? (native_sdr420_source ? native420 : multiply(n, dimensions.source_bit_depth > 8 ? 8 : 4))
       : multiply(n, 16); // Unknown is not evidence of SDR or integer storage.
   auto source = dimensions.decoded_storage_bytes
       ? std::max(dimensions.decoded_storage_bytes,
@@ -314,20 +323,17 @@ ImageMemoryEstimate estimated_regular_memory(
   const auto dual_compute = dual ? multiply(t, 3 * sizeof(float)) : 0;
   const auto tone_scratch = !sdr && !dimensions.source_has_gain_map
       ? hdr_cost::tone_scratch_bytes(workers) : 0;
-  // A non-metric geometry view retains its original planes. Metric resize of a
-  // plain image materializes packed pixels and replaces those planes; reserve
-  // old+new during resize, not the released source again throughout encoding.
-  // Gain Map endpoint ownership is conservatively retained until both finish.
-  const bool physical_resize = visual_quality && !dimensions.source_has_gain_map &&
-      (target.width != dimensions.width || target.height != dimensions.height);
-  const auto resized_source = physical_resize ? multiply(t, sdr && known_depth
-      ? (dimensions.source_bit_depth > 8 ? 8 : 4) : 16) : source;
+  // Lanczos／补边始终物化目标像素，编码期间不再长期保留旧的尺寸视图。
+  const auto resized_source = physical_resize ? multiply(t, dual ? 16 : known_depth
+      ? (dimensions.source_bit_depth > 8 ? 8 : 4) : 8) : source;
+  const auto geometry_scratch = geometry->resamples() ? lanczos_detail::scratch_bytes(dimensions.width,
+      dimensions.height, geometry->content_width, geometry->content_height) : 0;
   const auto encoder_common = add(resized_source, multiply(compressed_bytes, 2));
   const auto prepare_live = add(add(encoder_common, normalized), add(dual_resident, tone_scratch));
   estimate.prepare_bytes = add(add(prepare_live, dual_compute), add(8 * mib, worker_scratch));
   if (physical_resize)
     estimate.prepare_bytes = std::max(estimate.prepare_bytes,
-        add(add(common, resized_source), add(8 * mib, worker_scratch)));
+        add(add(add(common, resized_source), geometry_scratch), add(8 * mib, worker_scratch)));
   source = resized_source;
 
   auto output_bound = add(multiply(t, target_depth > 8 ? 8 : 4), 64 * 1024);

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cmath>
 #include <cstdint>
@@ -552,6 +553,24 @@ int poster_pipeline(const std::filesystem::path& root, const std::filesystem::pa
       const auto ended = (*animated)->next();
       if (!ended || *ended) return fail("Pure APNG output frame count/termination changed.");
     }
+    cfg.output_format = awj::OutputFormat::webp;
+    cfg.output_dir = output / (poster ? "animated-webp-poster" : "animated-webp-apng");
+    awj::NativeBackend webp_backend{cfg, logger, {.file_parallelism = 1, .encoder_threads_per_file = 1, .global_thread_budget = 1}};
+    const auto webp = webp_backend.encode(awj::ImageFile{.path = input, .bytes = bytes.size()});
+    if (!webp.ok) return fail(webp.message);
+    auto sequence = awj::open_animation(webp.output_path, 0);
+    if (!sequence || !*sequence || (*sequence)->info().durations.size() != 2 || (*sequence)->info().repetitions != 2)
+      return fail("APNG 的动画帧／循环没有进入 WebP 输出。");
+    for (unsigned index = 0; index < 2; ++index) {
+      const auto& delay = (*sequence)->info().durations[index];
+      if (std::uint64_t(delay.numerator) * 10 != std::uint64_t(delay.denominator) * (index + 1))
+        return fail("APNG→WebP 帧时长改变。");
+      auto next = (*sequence)->next();
+      if (!next || !*next) return fail("APNG→WebP 缺帧。");
+      const auto& pixels = (*sequence)->frame().planes[0].bytes;
+      if (pixels[index] != std::byte{255} || pixels[2] != std::byte{0})
+        return fail("APNG 的独立蓝色 poster 被错误加入 WebP 动画。");
+    }
   }
   return 0;
 }
@@ -612,7 +631,9 @@ int main() {
     {
       std::ofstream stream{gif, std::ios::binary};
       stream.write(reinterpret_cast<const char*>(header), sizeof(header));
-      for (int i = 0; i < 2; ++i) stream.write(reinterpret_cast<const char*>(frame), sizeof(frame));
+      stream.write(reinterpret_cast<const char*>(frame), sizeof(frame));
+      auto second = std::to_array(frame); second[20] = 0x4c;
+      stream.write(reinterpret_cast<const char*>(second.data()), second.size());
       stream.put('\x3b');
     }
     awj::AppConfig automatic;
@@ -633,6 +654,83 @@ int main() {
         avifDecoderSetIOMemory(decoder.get(), reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()) != AVIF_RESULT_OK ||
         avifDecoderParse(decoder.get()) != AVIF_RESULT_OK || decoder->imageCount != 2)
       return fail("Automatic animation conversion produced a single-frame AVIF.");
+    automatic.output_format = awj::OutputFormat::webp; automatic.quality = 100;
+    automatic.image_size_limit = {.mode = awj::ImageSizeLimitMode::fixed, .max_width = 8, .max_height = 4};
+    awj::NativeBackend webp_animation{automatic, logger, awj::ResourcePlan{
+        .file_parallelism = 1, .encoder_threads_per_file = 1, .global_thread_budget = 1,
+        .memory_limit_bytes = 64 * 1024 * 1024}};
+    auto webp = webp_animation.encode(awj::ImageFile{.index = 0, .path = gif,
+        .bytes = std::filesystem::file_size(gif)});
+    if (!webp.ok || webp.integration_mode != "libwebp-sequence" || webp.output_path.extension() != ".webp")
+      return fail(webp.ok ? "WebP 选择没有保留动画。" : webp.message);
+    auto sequence = awj::open_animation(webp.output_path, 0);
+    if (!sequence || !*sequence || (*sequence)->info().durations.size() != 2 ||
+        (*sequence)->info().width != 8 || (*sequence)->info().height != 4 || (*sequence)->info().repetitions != 0)
+      return fail("动画 WebP 画布、帧或循环不一致。");
+    for (int i = 0; i < 2; ++i) {
+      auto next = (*sequence)->next();
+      if (!next || !*next || (*sequence)->info().durations[i].numerator != 100 ||
+          (*sequence)->info().durations[i].denominator != 1000)
+        return fail("动画 WebP 时间线没有保留。");
+      const auto& pixels = (*sequence)->frame().planes[0].bytes;
+      if (pixels[3] != std::byte{0} || pixels[2 * 4 + 3] != std::byte{255})
+        return fail("动画 WebP 没有居中透明补边。");
+    }
+    for (const auto& source_path : {converted.output_path, webp.output_path}) {
+      auto transcode = automatic; transcode.input_path = source_path;
+      transcode.output_dir = output / ("sequence-transcode" + source_path.extension().string());
+      transcode.image_size_limit.mode = awj::ImageSizeLimitMode::none;
+      awj::NativeBackend transcoder{transcode, logger, {.file_parallelism = 1, .encoder_threads_per_file = 1, .global_thread_budget = 1}};
+      const auto result = transcoder.encode(awj::ImageFile{.path = source_path, .bytes = std::filesystem::file_size(source_path)});
+      if (!result.ok) return fail(result.message);
+      auto restored = awj::open_animation(result.output_path, 0);
+      if (!restored || !*restored || (*restored)->info().durations.size() != 2 || (*restored)->info().repetitions != 0)
+        return fail("AVIF／WebP→动画 WebP 没有保留完整时间线。");
+    }
+    auto scaled = automatic;
+    scaled.output_dir = output / "fixed-percent-animation";
+    scaled.image_size_limit = {.mode = awj::ImageSizeLimitMode::fixed, .scale_percent = 200};
+    awj::NativeBackend proportional{scaled, logger,
+        {.file_parallelism = 1, .encoder_threads_per_file = 1, .global_thread_budget = 1}};
+    const auto doubled = proportional.encode(awj::ImageFile{.path = gif, .bytes = std::filesystem::file_size(gif)});
+    if (!doubled.ok) return fail(doubled.message);
+    auto doubled_reader = awj::open_animation(doubled.output_path, 0);
+    if (!doubled_reader || !*doubled_reader || (*doubled_reader)->info().width != 2 ||
+        (*doubled_reader)->info().height != 2 || (*doubled_reader)->info().durations.size() != 2)
+      return fail("固定模式只填比例没有缩放全部动画帧。");
+    for (int i = 0; i < 2; ++i) {
+      const auto next = (*doubled_reader)->next();
+      if (!next || !*next || (*doubled_reader)->frame().planes[0].bytes[3] != std::byte{255})
+        return fail("比例缩放错误地生成了透明补边。");
+    }
+  }
+  for (const auto format : {awj::OutputFormat::avif, awj::OutputFormat::png, awj::OutputFormat::webp,
+      awj::OutputFormat::jxl, awj::OutputFormat::jpgli}) {
+    auto fixed = cfg; fixed.output_format = format; fixed.speed = 10;
+    fixed.output_dir = output / std::format("letterbox-{}", static_cast<int>(format));
+    fixed.image_size_limit = {.mode = awj::ImageSizeLimitMode::fixed, .max_width = 32, .max_height = 16};
+    awj::NativeBackend padded{fixed, logger, {.file_parallelism = 1, .encoder_threads_per_file = 1, .global_thread_budget = 1}};
+    auto result = padded.encode(awj::ImageFile{.path = input, .bytes = std::filesystem::file_size(input)});
+    if (!result.ok) return fail(result.message);
+    std::unique_ptr<awj::ImageDecoder> reader;
+    switch (format) {
+      case awj::OutputFormat::avif: reader = awj::make_avif_image_decoder(1); break;
+      case awj::OutputFormat::png: reader = std::make_unique<awj::PngImageDecoder>(); break;
+      case awj::OutputFormat::webp: reader = std::make_unique<awj::WebPImageDecoder>(); break;
+      case awj::OutputFormat::jxl: reader = std::make_unique<awj::JXLImageDecoder>(); break;
+      case awj::OutputFormat::jpgli: reader = std::make_unique<awj::JpegliImageDecoder>(); break;
+    }
+    auto restored = reader->decode(result.output_path);
+    if (!restored || restored->image.width != 32 || restored->image.height != 16)
+      return fail("固定画布没有经过完整格式管线。");
+    const auto sample = [&](std::size_t c) {
+      if (restored->image.bit_depth == 8) return unsigned(std::to_integer<unsigned char>(restored->image.planes[0].bytes[c]));
+      std::uint16_t value{}; std::memcpy(&value, restored->image.planes[0].bytes.data() + c * 2, 2); return unsigned(value);
+    };
+    if (format == awj::OutputFormat::jpgli) {
+      if (sample(0) > 8 || sample(1) > 8 || sample(2) > 8) return fail("JPG 留边没有正确填充纯黑。");
+    } else if (restored->image.alpha_mode == awj::AlphaMode::none || sample(3) != 0)
+      return fail("支持 alpha 的格式没有保留透明留边。");
   }
   awj::NativeBackend backend{cfg, logger, awj::ResourcePlan{
                                                .file_parallelism = 1,

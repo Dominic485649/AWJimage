@@ -116,10 +116,8 @@ std::expected<awj::ImageSizeLimit, std::string> image_size_limit_from_fields(
     int mode_index, std::string max_width_text, std::string max_height_text,
     std::string max_long_edge_text, std::string max_short_edge_text, std::string scale_percent_text) {
   awj::ImageSizeLimit limit{};
-  limit.mode = mode_index == 1   ? awj::ImageSizeLimitMode::none
-               : mode_index == 2 ? awj::ImageSizeLimitMode::manual
-                                 : awj::ImageSizeLimitMode::automatic;
-  if (limit.mode != awj::ImageSizeLimitMode::manual) {
+  limit.mode = awj::image_size_mode_from_index(mode_index);
+  if (!awj::manual_image_size_mode(limit.mode)) {
     return limit;
   }
   const auto parse = [](std::string text, std::string_view name)
@@ -146,11 +144,13 @@ std::expected<awj::ImageSizeLimit, std::string> image_size_limit_from_fields(
   } else {
     limit.max_short_edge = *value;
   }
-  if (auto value = parse_optional_int_field(std::move(scale_percent_text), "缩小至 (%)", 1, 100); !value) {
-    return std::unexpected{value.error()};
-  } else {
+  scale_percent_text = trim_copy(std::move(scale_percent_text));
+  if (!scale_percent_text.empty()) {
+    auto value = awj::parse_scale_percent(awj::wide_from_utf8(scale_percent_text));
+    if (!value) return std::unexpected{value.error()};
     limit.scale_percent = *value;
   }
+  if (auto valid = awj::validate_image_size_limit(limit); !valid) return std::unexpected{valid.error()};
   return limit;
 }
 

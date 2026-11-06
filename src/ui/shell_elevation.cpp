@@ -139,7 +139,8 @@ WireFormat encode(const FormatParams& p) {
         text.substr(first, text.find_last_not_of(L" \t\r\n") - first + 1);
     if (text.size() >= wire.text[i].size() ||
         std::ranges::any_of(text, [i](wchar_t c) {
-          return (c < L'0' || c > L'9') && !(i == 0 && (c == L'.' || c == L'q' || c == L'Q'));
+          return (c < L'0' || c > L'9') && !(i == 0 && (c == L'.' || c == L'q' || c == L'Q')) &&
+              !(i == 7 && (c == L'.' || c == L'e' || c == L'E' || c == L'+' || c == L'-'));
         }))
       throw std::runtime_error("Menu numeric parameters are invalid.");
     std::ranges::copy(text, wire.text[i].begin());
@@ -153,7 +154,7 @@ WireFormat encode(const FormatParams& p) {
 }
 
 FormatParams decode(const WireFormat& wire) {
-  constexpr std::array maxima{1, 2, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2};
+  constexpr std::array maxima{1, 2, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 4};
   static_assert(maxima.size() == WireFormat{}.number.size());
   for (std::size_t i = 0; i < maxima.size(); ++i)
     if (wire.number[i] < 0 || wire.number[i] > maxima[i])
@@ -164,7 +165,8 @@ FormatParams decode(const WireFormat& wire) {
     if (end == wire.text[i].end()) throw std::runtime_error("Unterminated menu parameter.");
     text[i].assign(wire.text[i].begin(), end);
     if (std::ranges::any_of(text[i], [i](wchar_t c) {
-          return (c < L'0' || c > L'9') && !(i == 0 && (c == L'.' || c == L'q' || c == L'Q'));
+          return (c < L'0' || c > L'9') && !(i == 0 && (c == L'.' || c == L'q' || c == L'Q')) &&
+              !(i == 7 && (c == L'.' || c == L'e' || c == L'E' || c == L'+' || c == L'-'));
         }))
       throw std::runtime_error("Menu helper rejected nonnumeric text.");
   }

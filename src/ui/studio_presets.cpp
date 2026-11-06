@@ -260,8 +260,8 @@ ParameterFormatParams parameter_params_from_config(const awj::AppConfig& config)
   const auto format = config.output_format;
   ParameterFormatParams params = default_parameter_params_for_index(
       parameter_index_from_output_format(format));
-  const auto optional_text = [](const std::optional<int>& value) {
-    return value ? text_from_int(*value) : std::string{};
+  const auto optional_text = [](const auto& value) {
+    return value ? std::format("{}", *value) : std::string{};
   };
   params.quality_text = text_from_int(config.quality);
   params.visual_quality_text = optional_text(config.visual_quality);
@@ -289,18 +289,7 @@ ParameterFormatParams parameter_params_from_config(const awj::AppConfig& config)
         (config.memory_limit_bytes + awj::studio_defaults::bytes_per_gib - 1) /
         awj::studio_defaults::bytes_per_gib));
   }
-  switch (config.image_size_limit.mode) {
-    case awj::ImageSizeLimitMode::none:
-      params.size_limit_index = 1;
-      break;
-    case awj::ImageSizeLimitMode::manual:
-      params.size_limit_index = 2;
-      break;
-    case awj::ImageSizeLimitMode::automatic:
-    default:
-      params.size_limit_index = 0;
-      break;
-  }
+  params.size_limit_index = awj::image_size_mode_index(config.image_size_limit.mode);
   params.max_width_text = optional_text(config.image_size_limit.max_width);
   params.max_height_text = optional_text(config.image_size_limit.max_height);
   params.max_long_edge_text = optional_text(config.image_size_limit.max_long_edge);

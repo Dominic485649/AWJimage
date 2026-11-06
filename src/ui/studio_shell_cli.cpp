@@ -123,22 +123,13 @@ std::vector<std::wstring> cli_arguments_from_config(
   push_cli_option(args, L"--memory-limit", bytes_argument(cfg.memory_limit_bytes));
   args.push_back(cfg.unlock_memory_limit ? L"--unlock-memory-limit"
                                          : L"--no-unlock-memory-limit");
-  switch (cfg.image_size_limit.mode) {
-    case awj::ImageSizeLimitMode::none:
-      push_cli_option(args, L"--image-size-limit", std::wstring{L"none"});
-      break;
-    case awj::ImageSizeLimitMode::manual:
-      push_cli_option(args, L"--image-size-limit", std::wstring{L"manual"});
+  push_cli_option(args, L"--image-size-limit", awj::wide_from_utf8(std::string{awj::image_size_mode_name(cfg.image_size_limit.mode)}));
+  if (awj::manual_image_size_mode(cfg.image_size_limit.mode)) {
       if (cfg.image_size_limit.max_width) push_cli_option(args, L"--max-width", std::to_wstring(*cfg.image_size_limit.max_width));
       if (cfg.image_size_limit.max_height) push_cli_option(args, L"--max-height", std::to_wstring(*cfg.image_size_limit.max_height));
       if (cfg.image_size_limit.max_long_edge) push_cli_option(args, L"--max-long-edge", std::to_wstring(*cfg.image_size_limit.max_long_edge));
       if (cfg.image_size_limit.max_short_edge) push_cli_option(args, L"--max-short-edge", std::to_wstring(*cfg.image_size_limit.max_short_edge));
       if (cfg.image_size_limit.scale_percent) push_cli_option(args, L"--scale-percent", std::to_wstring(*cfg.image_size_limit.scale_percent));
-      break;
-    case awj::ImageSizeLimitMode::automatic:
-    default:
-      push_cli_option(args, L"--image-size-limit", std::wstring{L"auto"});
-      break;
   }
   push_cli_option(args, L"--timeout-encode",
                   std::to_wstring(cfg.encode_timeout_minutes));

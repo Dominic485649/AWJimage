@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <fstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -52,7 +54,8 @@ std::string json_escape(std::string_view value) {
         out += "\\t";
         break;
       default:
-        out.push_back(ch);
+        if (static_cast<unsigned char>(ch) < 0x20) out += std::format("\\u{:04x}", static_cast<unsigned char>(ch));
+        else out.push_back(ch);
         break;
     }
   }
@@ -61,7 +64,7 @@ std::string json_escape(std::string_view value) {
 
 void append_json_config_line(std::vector<std::string>& lines,
                              std::string_view key, std::string value) {
-  lines.push_back(std::format("  \"{}\": {}", key, value));
+  lines.push_back(std::format("  \"{}\": {}", json_escape(key), value));
 }
 
 // ---------------------------------------------------------------------------
@@ -135,18 +138,22 @@ std::expected<void, std::string> write_studio_config_file(
     return std::unexpected{"无法定位程序同目录配置文件路径。"};
   }
   std::vector<std::string> lines;
+  std::set<std::string, std::less<>> known;
   const auto add_int = [&](std::string_view key, int value, int fallback) {
+    known.emplace(key);
     if (value != fallback) {
       append_json_config_line(lines, key, std::format("{}", value));
     }
   };
   const auto add_bool = [&](std::string_view key, bool value, bool fallback) {
+    known.emplace(key);
     if (value != fallback) {
       append_json_config_line(lines, key, value ? "true" : "false");
     }
   };
   const auto add_string = [&](std::string_view key, const std::string& value,
                               const std::string& fallback) {
+    known.emplace(key);
     if (value != fallback) {
       append_json_config_line(lines, key,
                               std::format("\"{}\"", json_escape(value)));
@@ -155,6 +162,7 @@ std::expected<void, std::string> write_studio_config_file(
   // Unix 时间戳和 manifest 序号都会超出 int，必须单独走 64 位。
   const auto add_int64 = [&](std::string_view key, std::int64_t value,
                              std::int64_t fallback) {
+    known.emplace(key);
     if (value != fallback) {
       append_json_config_line(lines, key, std::format("{}", value));
     }
@@ -248,13 +256,42 @@ std::expected<void, std::string> write_studio_config_file(
     add_bool(menu_config_key(prefix, "allow_wic_fallback"), value.allow_wic_fallback, fallback.allow_wic_fallback);
     add_bool(menu_config_key(prefix, "close_on_finish"), value.close_on_finish, fallback.close_on_finish);
     add_bool(menu_config_key(prefix, "install_avif_png_command"), value.install_avif_png_command, fallback.install_avif_png_command);
-    add_int(menu_config_key(prefix, "size_limit_index"), value.size_limit_index, fallback.size_limit_index);
+    known.emplace(menu_config_key(prefix, "size_limit_index"));
+    known.emplace(menu_config_key(prefix, "avif_animation_tune_index"));
+    known.emplace(menu_config_key(prefix, "avif_animation_keyframe"));
+    add_string(menu_config_key(prefix, "size_limit_mode"),
+        std::string{awj::image_size_mode_name(awj::image_size_mode_from_index(value.size_limit_index))},
+        std::string{awj::image_size_mode_name(awj::image_size_mode_from_index(fallback.size_limit_index))});
     add_string(menu_config_key(prefix, "max_width_text"), value.max_width_text, fallback.max_width_text);
     add_string(menu_config_key(prefix, "max_height_text"), value.max_height_text, fallback.max_height_text);
     add_string(menu_config_key(prefix, "max_long_edge_text"), value.max_long_edge_text, fallback.max_long_edge_text);
     add_string(menu_config_key(prefix, "max_short_edge_text"), value.max_short_edge_text, fallback.max_short_edge_text);
     add_string(menu_config_key(prefix, "scale_percent_text"), value.scale_percent_text, fallback.scale_percent_text);
   }
+
+  for (const auto* key : {"last_verified_manifest_sequence", "update_manifest_raw", "update_manifest_signature",
+      "hide_update_changelog_after_exit", "show_update_changelog_after_update", "queue_preset_index", "queue_preset_name",
+      "queue_format_index", "format_index", "quality_text", "input_path", "output_dir"}) known.emplace(key);
+  std::error_code read_error;
+  if (std::filesystem::exists(path, read_error)) {
+    const auto size = std::filesystem::file_size(path, read_error);
+    if (read_error || size > 4 * 1024 * 1024) return std::unexpected{"原 Studio 配置不可读或过大，未覆盖。"};
+    std::ifstream input{path, std::ios::binary};
+    std::string original(static_cast<std::size_t>(size), '\0');
+    input.read(original.data(), static_cast<std::streamsize>(original.size()));
+    if (!input) return std::unexpected{"无法读取原 Studio 配置，未覆盖。"};
+    auto parsed = awj::studio_json::parse_jsonc_config(original);
+    if (!parsed) return std::unexpected{"原 Studio 配置无法解析，未覆盖：" + parsed.error()};
+    std::vector<std::string> unknown;
+    for (const auto& [key, value] : *parsed) if (!known.contains(key)) unknown.push_back(key);
+    std::ranges::sort(unknown);
+    for (const auto& key : unknown) {
+      const auto& value = parsed->at(key);
+      using Kind = awj::studio_json::JsonConfigValue::Kind;
+      append_json_config_line(lines, key, value.kind == Kind::string ? std::format("\"{}\"", json_escape(value.string))
+          : value.kind == Kind::boolean ? (value.boolean ? "true" : "false") : std::format("{}", value.integer));
+    }
+  } else if (read_error) return std::unexpected{"无法检查原 Studio 配置，未覆盖。"};
 
   // 先在内存里拼出完整内容，再原子落盘。直接 truncate 写目标文件的话，进程在
   // 写到一半时被杀（或断电）会留下一个被截断的 AWJ.jsonc —— 下次启动解析失败，

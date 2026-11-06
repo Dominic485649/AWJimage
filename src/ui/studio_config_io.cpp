@@ -226,12 +226,26 @@ std::expected<void, std::string> apply_menu_config_values(
     if (auto r = one(apply_bool(menu_config_key(prefix, "allow_wic_fallback"), param.allow_wic_fallback)); !r) return r;
     if (auto r = one(apply_bool(menu_config_key(prefix, "close_on_finish"), param.close_on_finish)); !r) return r;
     if (auto r = one(apply_bool(menu_config_key(prefix, "install_avif_png_command"), param.install_avif_png_command)); !r) return r;
-    if (auto r = one(apply_int(menu_config_key(prefix, "size_limit_index"), 0, 2, param.size_limit_index)); !r) return r;
+    const bool legacy_size = !awj::studio_json::config_has_key(values, menu_config_key(prefix, "size_limit_mode"));
+    if (legacy_size) {
+      if (auto r = one(apply_int(menu_config_key(prefix, "size_limit_index"), 0, 2, param.size_limit_index)); !r) return r;
+    } else {
+      std::string mode;
+      if (auto r = one(apply_string(menu_config_key(prefix, "size_limit_mode"), mode)); !r) return r;
+      constexpr std::array names{"auto", "none", "upscale", "downscale", "fixed"};
+      const auto found = std::ranges::find(names, mode);
+      if (found == names.end()) return std::unexpected{"配置中的尺寸模式无效。"};
+      param.size_limit_index = static_cast<int>(found - names.begin());
+    }
     if (auto r = one(apply_string(menu_config_key(prefix, "max_width_text"), param.max_width_text)); !r) return r;
     if (auto r = one(apply_string(menu_config_key(prefix, "max_height_text"), param.max_height_text)); !r) return r;
     if (auto r = one(apply_string(menu_config_key(prefix, "max_long_edge_text"), param.max_long_edge_text)); !r) return r;
     if (auto r = one(apply_string(menu_config_key(prefix, "max_short_edge_text"), param.max_short_edge_text)); !r) return r;
     if (auto r = one(apply_string(menu_config_key(prefix, "scale_percent_text"), param.scale_percent_text)); !r) return r;
+    if (legacy_size && param.size_limit_index == 2) {
+      param.size_limit_index = 3;
+      if (param.scale_percent_text.empty()) param.scale_percent_text = "100";
+    }
   }
   return {};
 }

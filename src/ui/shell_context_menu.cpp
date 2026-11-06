@@ -613,7 +613,9 @@ std::wstring build_convert_command_line(const std::filesystem::path& awj_exe,
       append_option(command, L"--image-size-limit", L"none");
       break;
     case 2:
-      append_option(command, L"--image-size-limit", L"manual");
+    case 3:
+    case 4:
+      append_option(command, L"--image-size-limit", params.size_limit_index == 2 ? L"upscale" : params.size_limit_index == 3 ? L"downscale" : L"fixed");
       if (!params.max_width_text.empty()) append_option(command, L"--max-width", params.max_width_text);
       if (!params.max_height_text.empty()) append_option(command, L"--max-height", params.max_height_text);
       if (!params.max_long_edge_text.empty()) append_option(command, L"--max-long-edge", params.max_long_edge_text);

@@ -200,7 +200,7 @@ nlohmann::ordered_json linux_menu_params_json(const LinuxMenuParams& params,
           {"jxl_jpeg_lossless", params.jxl_jpeg_lossless},
           {"strip_metadata", params.strip_metadata},
           {"install_avif_png_command", params.install_avif_png_command},
-          {"size_limit_index", params.size_limit_index},
+          {"size_limit_mode", awj::image_size_mode_name(awj::image_size_mode_from_index(params.size_limit_index))},
           {"max_width_text", params.max_width_text},
           {"max_height_text", params.max_height_text},
           {"max_long_edge_text", params.max_long_edge_text},
@@ -252,12 +252,24 @@ void load_linux_menu_params(const nlohmann::ordered_json& document,
     boolean("jxl_jpeg_lossless", params.jxl_jpeg_lossless);
     boolean("strip_metadata", params.strip_metadata);
     boolean("install_avif_png_command", params.install_avif_png_command);
-    integer("size_limit_index", 0, 2, params.size_limit_index);
+    const bool legacy_size = !value.contains("size_limit_mode");
+    if (legacy_size) integer("size_limit_index", 0, 2, params.size_limit_index);
+    else {
+      std::string mode; text("size_limit_mode", mode);
+      constexpr std::array names{"auto", "none", "upscale", "downscale", "fixed"};
+      const auto found_mode = std::ranges::find(names, mode);
+      if (found_mode == names.end()) throw std::runtime_error("配置中的尺寸模式无效。");
+      params.size_limit_index = static_cast<int>(found_mode - names.begin());
+    }
     text("max_width_text", params.max_width_text);
     text("max_height_text", params.max_height_text);
     text("max_long_edge_text", params.max_long_edge_text);
     text("max_short_edge_text", params.max_short_edge_text);
     text("scale_percent_text", params.scale_percent_text);
+    if (legacy_size && params.size_limit_index == 2) {
+      params.size_limit_index = 3;
+      if (params.scale_percent_text.empty()) params.scale_percent_text = "100";
+    }
   }
 }
 
@@ -808,8 +820,7 @@ std::expected<void, std::string> persist_linux_update_config(
   if (!state.config_readable || state.config_path.empty()) {
     return std::unexpected{"AWJ.jsonc 当前不可安全写入。"};
   }
-  // 根配置是白名单写入：仅保留队列预设的文件身份，清理其余普通队列、路径、
-  // 窗口状态以及曾经持久化的参数页数据。
+  // 更新已知字段，保留扩展键；明确退役的队列与窗口状态不再写回。
   nlohmann::ordered_json document = nlohmann::ordered_json::object();
   document["theme_index"] = app.get_theme_index();
   document["language_index"] = app.get_language_index();
@@ -845,8 +856,19 @@ std::expected<void, std::string> persist_linux_update_config(
   document["update_keyring_signature"] = state.update_keyring_signature;
   document["menu_params"] = nlohmann::ordered_json::array();
   for (std::size_t i = 0; i < state.menu_params.size(); ++i) {
-    document["menu_params"].push_back(linux_menu_params_json(
-        state.menu_params[i], static_cast<int>(i)));
+    auto entry = nlohmann::ordered_json::object();
+    if (state.config_document.contains("menu_params") && state.config_document["menu_params"].is_array() &&
+        i < state.config_document["menu_params"].size() && state.config_document["menu_params"][i].is_object())
+      entry = state.config_document["menu_params"][i];
+    entry.erase("size_limit_index");
+    entry.update(linux_menu_params_json(state.menu_params[i], static_cast<int>(i)));
+    document["menu_params"].push_back(std::move(entry));
+  }
+  constexpr std::array retired{"last_verified_manifest_sequence", "update_manifest_raw", "update_manifest_signature",
+      "hide_update_changelog_after_exit", "show_update_changelog_after_update", "queue_preset_index", "queue_preset_name",
+      "queue_format_index", "format_index", "quality_text", "input_path", "output_dir", "window_width", "window_height"};
+  for (const auto& [key, value] : state.config_document.items()) {
+    if (!document.contains(key) && std::ranges::find(retired, key) == retired.end()) document[key] = value;
   }
   auto bytes = document.dump(2);
   bytes.push_back('\n');
@@ -1708,7 +1730,9 @@ std::wstring alpha_arg(int index) {
 std::wstring size_limit_arg(int index) {
   switch (index) {
     case 1: return L"none";
-    case 2: return L"manual";
+    case 2: return L"upscale";
+    case 3: return L"downscale";
+    case 4: return L"fixed";
     default: return L"auto";
   }
 }
@@ -1917,7 +1941,7 @@ std::expected<awj::AppConfig, std::string> linux_config_from_parameter_params(
   push_option(args, L"--bit-depth", awj::wide_from_utf8(params.bit_depth_text));
   push_option(args, L"--speed", awj::wide_from_utf8(params.speed_text));
   push_option(args, L"--image-size-limit", size_limit_arg(params.size_limit_index));
-  if (params.size_limit_index == 2) {
+  if (params.size_limit_index >= 2 && params.size_limit_index <= 4) {
     push_option(args, L"--max-width", awj::wide_from_utf8(params.max_width_text));
     push_option(args, L"--max-height", awj::wide_from_utf8(params.max_height_text));
     push_option(args, L"--max-long-edge", awj::wide_from_utf8(params.max_long_edge_text));
@@ -2036,12 +2060,8 @@ LinuxParameterParams linux_parameter_params_from_config(const awj::AppConfig& co
         "{}", (config.memory_limit_bytes + awj::studio_defaults::bytes_per_gib - 1) /
                   awj::studio_defaults::bytes_per_gib);
   }
-  switch (config.image_size_limit.mode) {
-    case awj::ImageSizeLimitMode::none: params.size_limit_index = 1; break;
-    case awj::ImageSizeLimitMode::manual: params.size_limit_index = 2; break;
-    default: params.size_limit_index = 0; break;
-  }
-  const auto optional_text = [](const std::optional<int>& value) {
+  params.size_limit_index = awj::image_size_mode_index(config.image_size_limit.mode);
+  const auto optional_text = [](const auto& value) {
     return value ? std::format("{}", *value) : std::string{};
   };
   params.max_width_text = optional_text(config.image_size_limit.max_width);
@@ -2314,7 +2334,7 @@ std::string awj_cli_command(const fs::path& exe, int format_index,
   append_linux_shell_arg(command, params.strip_metadata ? "--strip" : "--keep-metadata");
   append_linux_shell_option(command, "--image-size-limit",
                             awj::utf8_from_wide(size_limit_arg(params.size_limit_index)));
-  if (params.size_limit_index == 2) {
+  if (params.size_limit_index >= 2 && params.size_limit_index <= 4) {
     if (!trim_copy(params.max_width_text).empty()) append_linux_shell_option(command, "--max-width", trim_copy(params.max_width_text));
     if (!trim_copy(params.max_height_text).empty()) append_linux_shell_option(command, "--max-height", trim_copy(params.max_height_text));
     if (!trim_copy(params.max_long_edge_text).empty()) append_linux_shell_option(command, "--max-long-edge", trim_copy(params.max_long_edge_text));
@@ -2375,7 +2395,7 @@ std::expected<void, std::string> validate_linux_menu_params(
     }
     push_flag(args, params.strip_metadata, L"--strip", L"--keep-metadata");
     push_option(args, L"--image-size-limit", size_limit_arg(params.size_limit_index));
-    if (params.size_limit_index == 2) {
+    if (params.size_limit_index >= 2 && params.size_limit_index <= 4) {
       push_option(args, L"--max-width", awj::wide_from_utf8(trim_copy(params.max_width_text)));
       push_option(args, L"--max-height", awj::wide_from_utf8(trim_copy(params.max_height_text)));
       push_option(args, L"--max-long-edge", awj::wide_from_utf8(trim_copy(params.max_long_edge_text)));
