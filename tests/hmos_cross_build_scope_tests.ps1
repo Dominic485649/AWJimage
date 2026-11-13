@@ -24,7 +24,7 @@ foreach ($name in @('ConvertTo-AwjReleaseVersion','Test-AwjHmosCrossBuildPolicy'
     . ([scriptblock]::Create($node.Extent.Text))
 }
 $GitHead = 'c' * 40; $SourceFingerprint = 'a' * 64
-$Version = '1.3.5'; $LocalCandidate = $false; $HmosSdkPreview = $false
+$Version = '1.3.5'; $LocalCandidate = $false
 $script:checks = [Collections.Generic.List[object]]::new()
 function Check([bool]$Condition, [string]$Label) {
     if (-not $Condition) { throw "夹具失败：$Label" }
@@ -222,9 +222,7 @@ foreach ($path in @($state.buildPath,$state.consumerPath)) {
     finally { Move-Item -LiteralPath "$path.saved" -Destination $path }
 }
 Must-Reject { Assert-AdditionalReleaseAssets @($state.paths[0],$state.paths[1],$state.paths[2],$state.paths[2]) } 'duplicate-hmos-role'
-$HmosSdkPreview=$true
-Must-Reject { Assert-AdditionalReleaseAssets $state.paths } 'new-version-cannot-use-preview-flag'
-$HmosSdkPreview=$false
+Reject-Mutation { $state.receipt.kind='sdk-preview'; $state.receipt.mode='preview'; $state.receipt.validation_tier='cross-build-preview' } 'retired-preview-role-is-rejected'
 $LocalCandidate=$true
 Check (@(Assert-AdditionalReleaseAssets @()).Count -eq 0) 'candidate-no-additional-assets'
 Check ((Get-AwjHmosReleaseScope @()) -ceq 'not-included') 'candidate-hmos-not-included'

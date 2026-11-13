@@ -37,6 +37,9 @@ if(NOT CASE)
         "profile-future-missing|TARGET_PROFILE"
         "profile-unknown|TARGET_PROFILE"
         "profile-legacy-escape|TARGET_PROFILE"
+        "profile-old-implicit|TARGET_PROFILE"
+        "profile-old-windows|TARGET_PROFILE"
+        "profile-old-linux|TARGET_PROFILE"
         "profile-wrong-host|host"
         "profile-hmos-windows|host"
         "profile-wrong-arch|x64 host"
@@ -260,15 +263,10 @@ elseif(CASE STREQUAL "desktop-report-required")
     awj_sdk_required_tests(desktop desktop_required)
     awj_sdk_validate_junit("${case_root}/missing-runtime-report.xml" "${desktop_required}")
 elseif(CASE STREQUAL "positive-profiles")
-    awj_sdk_select_profile(1.3.0 "" Windows AMD64 w)
-    awj_sdk_select_profile(1.3.0 "" Linux x86_64 l)
-    if(NOT w_legacy OR NOT l_legacy OR NOT l_major EQUAL 21)
-        message(FATAL_ERROR "legacy profile changed")
-    endif()
-    awj_sdk_select_profile(1.3.1 windows-x64-msvc Windows AMD64 w)
-    awj_sdk_select_profile(1.3.1 linux-x64-clang23 Linux x86_64 l)
+    awj_sdk_select_profile(1.3.7 windows-x64-msvc Windows AMD64 w)
+    awj_sdk_select_profile(1.3.7 linux-x64-clang23 Linux x86_64 l)
     awj_sdk_select_profile(2.0.0 hmos-arm64-api26-clang23 Linux x86_64 h)
-    if(w_legacy OR l_legacy OR NOT l_major EQUAL 23 OR NOT h_hmos OR
+    if(NOT w_family STREQUAL "MSVC" OR NOT l_major EQUAL 23 OR NOT h_hmos OR
         NOT h_archive STREQUAL "AWJ_SDK_HMOS_arm64_api26.tar.gz" OR NOT h_library STREQUAL "lib/libawj_sdk.so")
         message(FATAL_ERROR "modern profiles changed")
     endif()
@@ -325,6 +323,12 @@ elseif(CASE MATCHES "^profile-")
         awj_sdk_select_profile(1.3.1 legacy Linux x86_64 ignored)
     elseif(CASE STREQUAL "profile-legacy-escape")
         awj_sdk_select_profile(1.3.1 linux-x64-clang21 Linux x86_64 ignored)
+    elseif(CASE STREQUAL "profile-old-implicit")
+        awj_sdk_select_profile(1.3.0 "" Linux x86_64 ignored)
+    elseif(CASE STREQUAL "profile-old-windows")
+        awj_sdk_select_profile(1.3.0 windows-x64-clang21 Windows AMD64 ignored)
+    elseif(CASE STREQUAL "profile-old-linux")
+        awj_sdk_select_profile(1.3.0 linux-x64-clang21 Linux x86_64 ignored)
     elseif(CASE STREQUAL "profile-wrong-host")
         awj_sdk_select_profile(1.3.1 windows-x64-msvc Linux x86_64 ignored)
     elseif(CASE STREQUAL "profile-hmos-windows")

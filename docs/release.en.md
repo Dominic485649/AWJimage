@@ -15,7 +15,7 @@ Local candidates use explicit `-LocalCandidate` / `--local-candidate` modes. `-S
 
 ## SDK and corresponding source (1.3.0+)
 
-Use the explicit `windows-x64-msvc`, `linux-x64-clang23` and `hmos-arm64-api26-clang23` profiles for 1.3.1 and later. Only 1.3.0 retains the historical Clang 21 profile. Install only the `AWJimageSDK` component. On each native host, run `scripts/package-sdk-release.cmake` with `TARGET_PROFILE`, `WORK_ROOT`, `INSTALL_DIRECTORY`, a new `OUTPUT_DIRECTORY` and actual `BUILD_EVIDENCE`. Windows/Linux also require a real CTest `TEST_REPORT`; HMOS 1.3.5+ supplies the actual build and link inputs required by the cross-build contract below. Windows provides `MSVC_DIRECTORY` for production compiler identity and `LLVM_DIRECTORY` only for binary inspection.
+Use the explicit `windows-x64-msvc`, `linux-x64-clang23` and `hmos-arm64-api26-clang23` profiles. Reproduce historical releases from their matching version tags; the current entry no longer accepts the old Clang 21 profiles or per-version HMOS previews. Install only the `AWJimageSDK` component. On each native host, run `scripts/package-sdk-release.cmake` with `TARGET_PROFILE`, `WORK_ROOT`, `INSTALL_DIRECTORY`, a new `OUTPUT_DIRECTORY` and actual `BUILD_EVIDENCE`. Windows/Linux also require a real CTest `TEST_REPORT`; HMOS 1.3.5+ supplies the actual build and link inputs required by the cross-build contract below. Windows provides `MSVC_DIRECTORY` for production compiler identity and `LLVM_DIRECTORY` only for binary inspection.
 
 Build records bind the same clean tag, commit, normalized source fingerprint, real compiler and effective configuration, native codecs, library and applicable report hashes. Windows/Linux packaging checks the local archive round trip and exact C exports, then builds and runs installed C99/C++11/C++17 consumers and the relocated stream tool. Failed, skipped or missing JUnit cases remain errors. HMOS uses its explicit linking-based validation tier; desktop execution records cannot stand in for it.
 
@@ -32,14 +32,6 @@ On 2026-11-11 the user authorized future HMOS releases without on-device validat
 - The build entry produces `hmos-build.json`; archive-extracted consumer linking produces `hmos-cross-link-consumers.json`. SDK-BUILD and the external receipt bind these ordinary-file attachments, their hashes and the same source/library. Re-extract and verify the final archive without rewriting earlier reports to match different output.
 - Package `VALIDATION.txt` explains the tier in both languages. This path does not require or accept JUnit, runner or loader reports pretending that target execution passed. Source, effective target configuration, Native/resource inputs and the actual compilation/linking process remain traceable.
 - The three SDKs and corresponding source retain their four roles. The seven public assets, signing, expiry, sequence, anti-replay and authenticated non-download upload verification remain unchanged.
-
-### Historical HMOS rules before 1.3.5
-
-The following preserves the historical acceptance and per-version exceptions. Its on-device prerequisites and statements that other versions do not inherit a preview describe those earlier versions, not the new policy above.
-
-Formal HMOS acceptance requires actual target SDK tests, three installed consumers and loader evidence bound to the source, library, Native SDK, link map and raw logs. Host tests, ordinary Linux QEMU and cross-linking do not substitute for that gate.
-
-The user separately authorized **1.3.1, 1.3.3 and 1.3.4** to deliver Windows/Linux applications and SDKs formally while providing the HMOS ARM64/API26 SDK as a cross-build preview. These are explicit per-version exceptions, not a future-version default. The independent `scripts/package-hmos-preview.cmake` entry and explicit `-HmosSdkPreview` preserve the clean exact tag, real Clang 23 Release/IPO, original Native inputs, five codecs, seven linked target programs, three archive-extracted cross-linked consumers and export audit. Package notices, receipts and Release notes identify `cross-build-preview`, `target_execution=not-run` and `target_loader=not-run`; no synthetic JUnit or runtime-passed evidence is accepted. All other source, optimization, license, signing and anti-replay gates remain in place.
 
 ## Publication and update compatibility
 

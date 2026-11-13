@@ -1,6 +1,6 @@
 # Contributing / 开发指南
 
-使用 C++23 模块、CMake 3.30+、Rust stable 和 vcpkg。依赖版本由 `vcpkg-configuration.json`、`vcpkg.json` 和 `cmake/codec-dependencies.json` 固定。Windows 使用 MSVC 2026；Linux 使用支持模块的 GCC 16+ 或 Clang 20+、Ninja，以及 autoconf、autoconf-archive、automake、libtool。着色器在构建时由 DXC 生成。
+使用 C++23 模块、CMake 3.30+、Rust stable 和 vcpkg。依赖版本由 `vcpkg-configuration.json`、`vcpkg.json` 和 `cmake/codec-dependencies.json` 固定。Windows 使用 MSVC 2026；Linux 使用支持模块的 GCC 16+ 或 Clang 20+、Ninja，以及 autoconf、autoconf-archive、automake、libtool。正式 Linux 构建使用 Clang 23 和 libc++。
 
 ## Windows
 
@@ -26,7 +26,7 @@ cmake --preset linux-x64-release
 cmake --build --preset linux-x64-release --target AWJ
 ```
 
-发行配置保留 x86-64-v3 和 IPO/LTO。Vulkan 头文件与 DXC 用于编译；运行时缺少 Vulkan 可回退 CPU。
+发行配置保留 x86-64-v3 和 IPO/LTO。图像转换与视觉质量指标使用 CPU，界面渲染另行选择图形或软件后端。
 
 ## 验证 / Validation
 
