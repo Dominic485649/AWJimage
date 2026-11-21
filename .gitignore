@@ -6,6 +6,7 @@
 /.kilo/
 /docs/jpeg/
 /docs/reports/
+/results/
 /release-signing.local.json
 
 # 构建、交付与依赖安装。
