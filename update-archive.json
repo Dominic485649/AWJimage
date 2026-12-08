@@ -1,82 +1,82 @@
 {
   "schema": 2,
-  "sequence": 26,
+  "sequence": 27,
   "key_id": "release-2026",
-  "issued_at": "2026-11-13T11:02:45Z",
-  "expires_at": "2027-02-11T11:02:45Z",
+  "issued_at": "2026-12-08T08:02:06Z",
+  "expires_at": "2027-02-18T16:47:02Z",
   "entries": [
     {
-      "version": "1.3.7",
+      "version": "1.4.0",
       "channel": "stable",
-      "published_at": "2026-11-13T11:02:45Z",
-      "release_url": "https://github.com/Dominic485649/AWJimage/releases/tag/1.3.7",
+      "published_at": "2026-12-08T08:02:06Z",
+      "release_url": "https://github.com/Dominic485649/AWJimage/releases/tag/1.4.0",
       "minimum_updater_version": "1.0.13",
       "revoked": false,
       "assets": {
         "windows_x64_archive": {
           "archive": {
-            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Win.7z",
-            "size": 13483643,
-            "sha256": "f8ad1b6734e4242a3ad432847fecdb42adac5ec5c0f3fed1de95b5fbeb039a50"
+            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Win.7z",
+            "size": 16573646,
+            "sha256": "7b73b894da5a320a562cc28b999e5e99d87cf7bceb31de246b84167165700c7c"
           },
           "members": [
             {
               "path": "AWJ.com",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Win.7z",
-              "size": 24865792,
-              "sha256": "4679ffd5483ab6e61286eb5c7a1a96e96d0cdf1c5545b24b8f030203f4ef5b87"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Win.7z",
+              "size": 23573504,
+              "sha256": "ebbe41c6351fe1e0462fe40b59c20d05cc8832cad02491ac1a8f7f63ba45ccfc"
             },
             {
               "path": "AWJ.exe",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Win.7z",
-              "size": 21156864,
-              "sha256": "10c8439ed5e3740032b469b6cf73995c3613da77071649b2dc58ff82684e9dce"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Win.7z",
+              "size": 30182400,
+              "sha256": "4437453b85a72149e91b0ea56ff34982c6503bdc6c850d1388d5915312941a80"
             },
             {
               "path": "LICENSE",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Win.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Win.7z",
               "size": 35184,
               "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75"
             },
             {
               "path": "NOTICE.txt",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Win.7z",
-              "size": 177573,
-              "sha256": "53c8fa9ecacf25136524d99866fba7b685af2270f3e630ecf1b13931170f85be"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Win.7z",
+              "size": 198775,
+              "sha256": "1603bd14bcbd41ba494eab493643dc788753c6c1c480b978b3d6b8eb2d107509"
             }
           ]
         },
         "linux_x64_archive": {
           "archive": {
-            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Linux.7z",
-            "size": 18625234,
-            "sha256": "fc69b86bb3a6eec4fa378380051a0c91c5ca8ecc082ccdb109071b4abb407dd8"
+            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Linux.7z",
+            "size": 21247041,
+            "sha256": "93e58f7e1c60e7345fe46ab0f5e2163c3f0688f0ac9d320ed69cd1798b6821df"
           },
           "members": [
             {
               "path": "AWJ",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Linux.7z",
-              "size": 66958880,
-              "sha256": "82c5f81e1d1368ab5842221d7f6264f094408ee4b0d9110d918c75da82ce5357"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Linux.7z",
+              "size": 75171248,
+              "sha256": "3977e1a01721f75da7b1f11b809a14195d64f3f0bf47dad3aa03050eb3c8ee15"
             },
             {
               "path": "LICENSE",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Linux.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Linux.7z",
               "size": 35184,
               "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75"
             },
             {
               "path": "NOTICE.txt",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.3.7/AWJ_Linux.7z",
-              "size": 175807,
-              "sha256": "125ea7a888317299ac7eccc793fcb42d96d11cb86e9e08f91c28cac6d2015bbc"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.4.0/AWJ_Linux.7z",
+              "size": 197118,
+              "sha256": "cadfbe7686f1d3005dcb88feeae1b12ab0a5a1f9016fba9de884346ece5ec6b8"
             }
           ]
         }
       },
       "changelog": {
-        "zh-CN": "### 用户预设\n\n- 新增高、低两层 CLI 参数，可在预设 JSONC 中使用界面尚未展示的转换选项，并按指定优先级覆盖或补充界面参数。\n- 加载旧预设时自动补齐缺项，将多余字段保留为不参与读取的注释；编辑保存继续保留注释和自定义 CLI 参数。",
-        "en": "### User presets\n\n- Add high- and low-priority CLI arguments to preset JSONC files, allowing conversion options not exposed by the interface to override or supplement visible settings.\n- Automatically fill missing fields when loading older presets and retain extra fields as inactive comments. Editing and saving preserve comments and custom CLI arguments."
+        "zh-CN": "### 界面\n\n- 首次进入主界面和切换侧栏页面时，内容区短距离纵向滑入。切到上方页面时从上往下滑，切到下方页面时从下往上滑。\n- 界面动画与列表滚动跟随显示器刷新节奏。Windows 使用 Skia + Direct3D 12，Linux 使用 Skia + Vulkan。Windows 默认使用双缓冲 VSync，可选用 VRR 呈现。Linux 默认使用 VSync，软件回退仍跟随窗口所在显示器。\n- 下拉框以相同的时长平滑展开和收起，滚动条在最后一次滚动后保留 3 秒，指针停在滚动条上时继续显示。侧栏保留当前页的蓝色选中态。\n- 队列、下拉列表和右键菜单的高光在选项间平缓移动。队列文件右键菜单打开时保持空选，悬停或用键盘定位后仅显示蓝色底色。\n\n### 依赖\n\n- 将 AOM 更新到官方 main 的固定提交 d05298bb，其余有稳定发行的依赖采用本次核对的最新版。",
+        "en": "### Interface\n\n- Slide the content into place on launch and when switching sidebar pages. It enters from above when moving up the sidebar and from below when moving down.\n- Pace interface animations and list scrolling with the display refresh rate. Windows uses Skia with Direct3D 12, and Linux uses Skia with Vulkan. Windows defaults to double-buffered VSync and offers an optional VRR presentation mode. Linux defaults to VSync, and software rendering follows the window's display.\n- Dropdowns open and close with matching transition durations, and their scrollbars stay visible for three seconds after scrolling and remain visible while hovered. The sidebar keeps the blue highlight for the current page.\n- Move highlights smoothly between items in the queue, dropdowns, and context menus. The queue item context menu opens with an empty selection and uses a blue fill for hover and keyboard navigation.\n\n### Dependencies\n\n- Pin AOM to commit d05298bb on upstream main and use the latest verified stable versions for dependencies with stable releases."
       }
     }
   ]
