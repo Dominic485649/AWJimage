@@ -120,6 +120,10 @@ const uint8_t* row(const awj_plane& plane, uint32_t index) noexcept {
 awj_status native_encode(awj_context&, const awj_frame&, const awj_encode_options&, awj_result&) {
   return fail(AWJ_UNSUPPORTED, "此 SDK 构建未包含原生编码器组件。");
 }
+awj_status native_transcode_image(awj_context&, uint32_t, const uint8_t*, uint64_t, bool,
+                                  const awj_encode_options&, awj_result&) {
+  return fail(AWJ_UNSUPPORTED, "SDK 构建未接入原始图片解码。");
+}
 uint64_t native_capabilities() noexcept { return 0; }
 #endif
 }
@@ -261,16 +265,21 @@ awj_status AWJ_CALL awj_frame_row(const awj_frame* frame, uint32_t plane, uint32
     return AWJ_OK;
   });
 }
+static bool valid_encode_options(const awj_encode_options* options) {
+  return awj_sdk::valid_header(options) && !options->reserved &&
+      options->copy_policy <= AWJ_COPY_REQUIRE_BORROWED && options->quality >= 0 && options->quality <= 100 &&
+      options->speed >= 0 && options->speed <= 10 && options->lossless <= 1 && options->visual_quality <= 1 &&
+      options->codec >= AWJ_CODEC_AVIF && options->codec <= AWJ_CODEC_PNG &&
+      (options->bit_depth == 0 || options->bit_depth == 8 || options->bit_depth == 10 ||
+       options->bit_depth == 12 || options->bit_depth == 16);
+}
+
 awj_status AWJ_CALL awj_encode(awj_context* context, const awj_frame* frame,
                              const awj_encode_options* options, awj_result** output) {
   return awj_sdk::boundary([&] {
     if (!output) return awj_sdk::fail(AWJ_INVALID_ARGUMENT, "缺少编码输出。");
     *output = nullptr;
-    if (!context || !frame || !awj_sdk::valid_header(options) || options->reserved ||
-        options->copy_policy > AWJ_COPY_REQUIRE_BORROWED || options->quality < 0 || options->quality > 100 ||
-        options->speed < 0 || options->speed > 10 || options->lossless > 1 || options->visual_quality > 1 ||
-        options->codec < AWJ_CODEC_AVIF || options->codec > AWJ_CODEC_PNG ||
-        (options->bit_depth && options->bit_depth != 8 && options->bit_depth != 10 && options->bit_depth != 12 && options->bit_depth != 16))
+    if (!context || !frame || !valid_encode_options(options))
       return awj_sdk::fail(AWJ_INVALID_ARGUMENT, "编码选项或 ABI 无效。");
     if (context->stop.stop_requested()) return awj_sdk::fail(AWJ_CANCELLED, "context 已取消。");
     const auto status = awj_sdk::validate(context->options, frame->desc);
@@ -284,6 +293,26 @@ awj_status AWJ_CALL awj_encode(awj_context* context, const awj_frame* frame,
     return AWJ_OK;
   });
 }
+awj_status AWJ_CALL awj_transcode_image(awj_context* context, uint32_t input_format,
+    const uint8_t* data, uint64_t size, uint32_t assume_untagged_srgb,
+    const awj_encode_options* options, awj_result** output) {
+  return awj_sdk::boundary([&] {
+    if (!output) return awj_sdk::fail(AWJ_INVALID_ARGUMENT, "缺少编码输出。");
+    *output = nullptr;
+    if (!context || !data || !size || size > SIZE_MAX || !valid_encode_options(options) ||
+        assume_untagged_srgb > 1 || (input_format < AWJ_INPUT_JPEG_GAIN_MAP || input_format > AWJ_INPUT_AVIF))
+      return awj_sdk::fail(AWJ_INVALID_ARGUMENT, "原始图片、编码选项或 ABI 无效。");
+    if (context->stop.stop_requested()) return awj_sdk::fail(AWJ_CANCELLED, "context 已取消。");
+    auto result = std::make_unique<awj_result>();
+    const auto status = awj_sdk::native_transcode_image(*context, input_format, data, size,
+        assume_untagged_srgb != 0, *options, *result);
+    if (status != AWJ_OK) return status;
+    if (context->stop.stop_requested()) return awj_sdk::fail(AWJ_CANCELLED, "编码结果已取消。");
+    *output = result.release();
+    return AWJ_OK;
+  });
+}
+
 void AWJ_CALL awj_result_release(awj_result* result) { delete result; }
 const uint8_t* AWJ_CALL awj_result_data(const awj_result* result) { return result ? reinterpret_cast<const uint8_t*>(result->bytes.data()) : nullptr; }
 uint64_t AWJ_CALL awj_result_size(const awj_result* result) { return result ? result->bytes.size() : 0; }

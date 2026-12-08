@@ -37,7 +37,7 @@ option(AVIF_STATIC_SLINT "Link Slint statically so AWJ does not need slint_cpp.d
 option(AVIF_STATIC_MSVC_RUNTIME "Use /MT or /MTd for smaller redistribution bundles when all dependencies allow it" ON)
 option(AVIF_ENABLE_RELEASE_IPO "Enable interprocedural optimization for Release builds when the compiler supports it" OFF)
 option(AWJ_ENABLE_STRICT_MSVC_CHECKS "Enable MSVC /W4 and /sdl for project targets" ON)
-option(AWJ_ENABLE_NATIVE_RENDERER_TESTS "注册需要桌面与 OpenGL 的真实 Winit/FemtoVG 回归" OFF)
+option(AWJ_ENABLE_NATIVE_RENDERER_TESTS "注册需要桌面和 GPU 的真实 Winit/Skia 回归" OFF)
 option(AWJ_ENABLE_X64_V3 "Enable x64-v3/AVX2 code generation for project targets in Release builds" OFF)
 option(AWJ_ENABLE_JPEGLI "Build Google Jpegli JPGLI codec support into AWJ" ON)
 option(AWJ_PATCH_LIBAVIF_PARALLEL_GRID "Patch pinned libavif to encode simple still color grids in parallel" ON)
@@ -709,7 +709,15 @@ set(SLINT_FEATURE_SYSTEM_TRAY OFF CACHE BOOL "" FORCE)
 set(SLINT_FEATURE_ACCESSIBILITY ON CACHE BOOL "" FORCE)
 set(SLINT_FEATURE_RENDERER_VELLO OFF CACHE BOOL "" FORCE)
 set(SLINT_FEATURE_RENDERER_SOFTWARE ON CACHE BOOL "" FORCE)
-set(SLINT_FEATURE_RENDERER_FEMTOVG ON CACHE BOOL "" FORCE)
+set(SLINT_FEATURE_RENDERER_FEMTOVG OFF CACHE BOOL "" FORCE)
+set(SLINT_FEATURE_RENDERER_FEMTOVG_WGPU OFF CACHE BOOL "" FORCE)
+set(SLINT_FEATURE_RENDERER_SKIA ON CACHE BOOL "" FORCE)
+set(SLINT_FEATURE_RENDERER_SKIA_OPENGL OFF CACHE BOOL "" FORCE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(SLINT_FEATURE_RENDERER_SKIA_VULKAN ON CACHE BOOL "" FORCE)
+else()
+    set(SLINT_FEATURE_RENDERER_SKIA_VULKAN OFF CACHE BOOL "" FORCE)
+endif()
 string(JSON AWJ_WINIT_URL GET "${AWJ_CODEC_DEPENDENCIES}" winit url)
 string(JSON AWJ_WINIT_SHA256 GET "${AWJ_CODEC_DEPENDENCIES}" winit sha256)
 set(AWJ_WINIT_ARCHIVE "" CACHE FILEPATH "已校验的官方 winit 归档，可离线复用")
@@ -762,6 +770,24 @@ execute_process(COMMAND ${CMAKE_COMMAND} "-DSOURCE_DIR=${slint_SOURCE_DIR}"
     COMMAND_ERROR_IS_FATAL ANY)
 if(AVIF_STATIC_SLINT)
     target_compile_definitions(Slint INTERFACE SLINT_STATIC=1)
+    # rust-skia's unqualified link directives leave the native Skia archives out of the C++ static library.
+    corrosion_add_target_local_rustflags(slint_cpp -lstatic=skia -lstatic=skia-bindings)
+    if(WIN32)
+        if(AVIF_STATIC_MSVC_RUNTIME)
+            # Select the rust-skia binary built for the same CRT as AWJ's C++ and vcpkg libraries.
+            corrosion_add_target_rustflags(slint_cpp -Ctarget-feature=+crt-static)
+            if(NOT DEFINED ENV{LLVM_HOME})
+                find_program(AWJ_CLANG_CL NAMES clang-cl)
+                if(AWJ_CLANG_CL)
+                    cmake_path(GET AWJ_CLANG_CL PARENT_PATH awj_llvm_bin)
+                    cmake_path(GET awj_llvm_bin PARENT_PATH awj_llvm_root)
+                    set_property(TARGET slint_cpp APPEND PROPERTY CORROSION_ENVIRONMENT_VARIABLES
+                        "LLVM_HOME=${awj_llvm_root}")
+                endif()
+            endif()
+        endif()
+        target_link_libraries(Slint INTERFACE d3d12 dxgi d3dcompiler usp10 fontsub)
+    endif()
 endif()
 if(NOT WIN32)
     foreach(slint_target Slint slint_cpp slint_cpp-static)
@@ -776,6 +802,11 @@ if(NOT WIN32)
         endif()
     endforeach()
     target_link_libraries(Slint INTERFACE fontconfig freetype)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND AVIF_STATIC_SLINT)
+        # The upstream Linux Skia archive uses the GNU C++ ABI internally.
+        # Forward the library directly so Clang's -stdlib=libc++ does not rewrite it.
+        target_link_libraries(Slint INTERFACE "-Wl,-lstdc++")
+    endif()
 endif()
 endif()
 
@@ -817,7 +848,7 @@ function(avif_add_slint_sources target slint_file)
     add_custom_command(
         OUTPUT "${generated_header}" "${generated_cpp}"
         COMMAND ${slint_compiler_command} "${slint_absolute}"
-                -f cpp
+                -f cpp --style fluent
                 --embed-resources embed-files
                 --translation-domain awj
                 --no-default-translation-context
@@ -912,11 +943,12 @@ target_sources(awj_native_visual_search
 # gain_map/compressed_icc 是同一固定 libjxl 版本的官方 extras API，vcpkg 的
 # tools=OFF 不安装其实现。仅编译这两个原始 utility TU，不重建或替换核心 codec。
 string(JSON AWJ_JXL_SUPPORT_SHA256 GET "${AWJ_CODEC_DEPENDENCIES}" libjxl sha256)
+string(JSON AWJ_JXL_SUPPORT_TAG GET "${AWJ_CODEC_DEPENDENCIES}" libjxl tag)
 set(AWJ_JXL_GAIN_MAP_ARCHIVE "" CACHE FILEPATH "Fixed libjxl source archive already downloaded by vcpkg")
 if(NOT AWJ_JXL_GAIN_MAP_ARCHIVE)
     foreach(AWJ_JXL_DOWNLOAD_DIR IN ITEMS "${VCPKG_DOWNLOADS}" "$ENV{VCPKG_DOWNLOADS}" "${VCPKG_ROOT}/downloads")
-        if(EXISTS "${AWJ_JXL_DOWNLOAD_DIR}/libjxl-libjxl-v0.12.0.tar.gz")
-            set(AWJ_JXL_GAIN_MAP_ARCHIVE "${AWJ_JXL_DOWNLOAD_DIR}/libjxl-libjxl-v0.12.0.tar.gz" CACHE FILEPATH "Fixed libjxl source archive already downloaded by vcpkg" FORCE)
+        if(EXISTS "${AWJ_JXL_DOWNLOAD_DIR}/libjxl-libjxl-${AWJ_JXL_SUPPORT_TAG}.tar.gz")
+            set(AWJ_JXL_GAIN_MAP_ARCHIVE "${AWJ_JXL_DOWNLOAD_DIR}/libjxl-libjxl-${AWJ_JXL_SUPPORT_TAG}.tar.gz" CACHE FILEPATH "Fixed libjxl source archive already downloaded by vcpkg" FORCE)
             break()
         endif()
     endforeach()
@@ -1925,7 +1957,7 @@ if(BUILD_TESTING)
     endif()
 
     # 字形像素回归必须使用真实 Winit/FemtoVG，不能由仅验证布局的 testing 后端代替。
-    # 运行需要可用桌面和 OpenGL，因此只在显式启用时注册到 CTest。
+    # 运行需要可用桌面和 GPU，因此只在显式启用时注册到 CTest。
     add_executable(awj_text_rendering_tests tests/text_rendering_tests.cpp)
     avif_enable_common_options(awj_text_rendering_tests)
     avif_add_slint_sources(awj_text_rendering_tests tests/text_rendering.slint)
@@ -1946,7 +1978,7 @@ if(BUILD_TESTING)
                 COMMAND awj_text_rendering_tests --scale "${awj_text_scale}")
             set_tests_properties(text_rendering_pixels_${awj_text_scale_suffix} PROPERTIES
                 TIMEOUT 90 LABELS "ui;renderer;gpu" RESOURCE_LOCK awj_gpu_renderer
-                ENVIRONMENT "SLINT_BACKEND=winit-femtovg")
+                ENVIRONMENT "SLINT_BACKEND=winit-skia")
         endforeach()
     endif()
 
@@ -2013,6 +2045,7 @@ if(BUILD_TESTING)
     set_tests_properties(ui_stage_timing_core PROPERTIES TIMEOUT 120)
     add_test(NAME ui_smoke COMMAND awj_ui_smoke_tests)
     add_test(NAME ui_queue_stress COMMAND awj_ui_smoke_tests --queue-stress)
+    add_test(NAME ui_menu_and_page_animations COMMAND awj_ui_smoke_tests --queue-menu-animation)
     set_tests_properties(ui_queue_stress PROPERTIES TIMEOUT 120)
     set_tests_properties(ui_smoke PROPERTIES TIMEOUT 120)
 endif()

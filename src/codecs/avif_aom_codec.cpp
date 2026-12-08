@@ -1159,6 +1159,55 @@ awj::compat::expected<void, std::string> parse_primary_preferred(avifDecoder& de
   return {};
 }
 
+awj::compat::expected<ImageDimensions, std::string> probe_image_dimensions(
+    avifDecoder& decoder, std::string_view source_name) {
+  if (auto parsed = avif_aom_detail::parse_primary_preferred(decoder); !parsed)
+    return awj::compat::unexpected{parsed.error()};
+  if (decoder.image == nullptr) {
+    return awj::compat::unexpected{awj::compat::format("AVIF 图像信息为空: {}", source_name)};
+  }
+  ImageBuffer dimensions{.width = decoder.image->width, .height = decoder.image->height};
+  if (auto geometry = avif_aom_detail::apply_display_geometry(dimensions, *decoder.image); !geometry)
+    return awj::compat::unexpected{decoder.image->gainMap ? "Gain Map: ISO 21496-1 AVIF: " + geometry.error() : geometry.error()};
+  if (decoder.image->gainMap && !(decoder.image->transformFlags & (AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR))) {
+    std::size_t offset{};
+    const auto& exif = decoder.image->exif;
+    if (exif.data && exif.size && avifGetExifOrientationOffset(exif.data, exif.size, &offset) == AVIF_RESULT_OK && offset < exif.size) {
+      const auto orientation = exif.data[offset];
+      if (orientation < 1 || orientation > 8) return awj::compat::unexpected{"Gain Map: ISO 21496-1 AVIF: Exif orientation 无效。"};
+      if (orientation >= 5) std::swap(dimensions.width, dimensions.height);
+    }
+  }
+  auto profile = decoder_common::make_image_dimensions_checked(dimensions.width, dimensions.height, "AVIF");
+  if (!profile) return profile;
+  const auto& image = *decoder.image;
+  profile->source_bit_depth = static_cast<int>(image.depth);
+  profile->source_has_alpha = decoder.alphaPresent != AVIF_FALSE;
+  profile->source_has_gain_map = image.gainMap != nullptr;
+  profile->source_icc_bytes = std::max<std::uint64_t>(image.icc.size,
+      image.gainMap ? image.gainMap->altICC.size : 0);
+  const bool hdr = avif_aom_detail::has_hdr_metadata(image);
+  profile->source_dynamic_range = hdr ? ImageDynamicRangeHint::hdr : !image.icc.size &&
+      image.transferCharacteristics != 0 && image.transferCharacteristics != AVIF_TRANSFER_CHARACTERISTICS_UNSPECIFIED
+      ? ImageDynamicRangeHint::sdr : ImageDynamicRangeHint::unknown;
+  if (image.gainMap) {
+    profile->source_bit_depth = 16;
+    profile->source_dynamic_range = hdr || image.gainMap->baseHdrHeadroom.n || image.gainMap->alternateHdrHeadroom.n
+        ? ImageDynamicRangeHint::hdr : ImageDynamicRangeHint::sdr;
+    if (image.gainMap->image) {
+      profile->gain_map_width = image.gainMap->image->width;
+      profile->gain_map_height = image.gainMap->image->height;
+    }
+  }
+  profile->opaque_sdr8_yuv420 = !image.gainMap && !image.icc.size && !profile->source_has_alpha &&
+      image.depth == 8 && image.yuvFormat == AVIF_PIXEL_FORMAT_YUV420 &&
+      profile->source_dynamic_range == ImageDynamicRangeHint::sdr;
+  const auto pixels = static_cast<std::uint64_t>(image.width) * image.height;
+  const auto bytes_per_pixel = profile->source_bit_depth > 8 ? 8u : 4u;
+  profile->decoded_storage_bytes = pixels > UINT64_MAX / bytes_per_pixel ? UINT64_MAX : pixels * bytes_per_pixel;
+  return profile;
+}
+
 }  // namespace avif_aom_detail
 
 bool avif_libavif_encoder_available(AvifEncoderMode mode) {
@@ -1860,51 +1909,7 @@ class AvifImageDecoder final : public ImageDecoder {
       decoder->maxThreads = 1;
       avif_aom_detail::configure_decoder(*decoder, false);
       avifDecoderSetIO(decoder.get(), &(*file_io)->io);
-      if (auto parsed = avif_aom_detail::parse_primary_preferred(*decoder); !parsed)
-        return awj::compat::unexpected{parsed.error()};
-      if (decoder->image == nullptr) {
-        return awj::compat::unexpected{awj::compat::format("AVIF 图像信息为空: {}", display_path_for_user(path))};
-      }
-      ImageBuffer dimensions{.width = decoder->image->width, .height = decoder->image->height};
-      if (auto geometry = avif_aom_detail::apply_display_geometry(dimensions, *decoder->image); !geometry)
-        return awj::compat::unexpected{decoder->image->gainMap ? "Gain Map: ISO 21496-1 AVIF: " + geometry.error() : geometry.error()};
-      if (decoder->image->gainMap && !(decoder->image->transformFlags & (AVIF_TRANSFORM_IROT | AVIF_TRANSFORM_IMIR))) {
-        std::size_t offset{};
-        const auto& exif = decoder->image->exif;
-        if (exif.data && exif.size && avifGetExifOrientationOffset(exif.data, exif.size, &offset) == AVIF_RESULT_OK && offset < exif.size) {
-          const auto orientation = exif.data[offset];
-          if (orientation < 1 || orientation > 8) return awj::compat::unexpected{"Gain Map: ISO 21496-1 AVIF: Exif orientation 无效。"};
-          if (orientation >= 5) std::swap(dimensions.width, dimensions.height);
-        }
-      }
-      auto profile = decoder_common::make_image_dimensions_checked(dimensions.width, dimensions.height, "AVIF");
-      if (!profile) return profile;
-      const auto& image = *decoder->image;
-      profile->source_bit_depth = static_cast<int>(image.depth);
-      profile->source_has_alpha = decoder->alphaPresent != AVIF_FALSE;
-      profile->source_has_gain_map = image.gainMap != nullptr;
-      profile->source_icc_bytes = std::max<std::uint64_t>(image.icc.size,
-          image.gainMap ? image.gainMap->altICC.size : 0);
-      const bool hdr = avif_aom_detail::has_hdr_metadata(image);
-      profile->source_dynamic_range = hdr ? ImageDynamicRangeHint::hdr : !image.icc.size &&
-          image.transferCharacteristics != 0 && image.transferCharacteristics != AVIF_TRANSFER_CHARACTERISTICS_UNSPECIFIED
-          ? ImageDynamicRangeHint::sdr : ImageDynamicRangeHint::unknown;
-      if (image.gainMap) {
-        profile->source_bit_depth = 16;
-        profile->source_dynamic_range = hdr || image.gainMap->baseHdrHeadroom.n || image.gainMap->alternateHdrHeadroom.n
-            ? ImageDynamicRangeHint::hdr : ImageDynamicRangeHint::sdr;
-        if (image.gainMap->image) {
-          profile->gain_map_width = image.gainMap->image->width;
-          profile->gain_map_height = image.gainMap->image->height;
-        }
-      }
-      profile->opaque_sdr8_yuv420 = !image.gainMap && !image.icc.size && !profile->source_has_alpha &&
-          image.depth == 8 && image.yuvFormat == AVIF_PIXEL_FORMAT_YUV420 &&
-          profile->source_dynamic_range == ImageDynamicRangeHint::sdr;
-      const auto pixels = static_cast<std::uint64_t>(image.width) * image.height;
-      const auto bytes_per_pixel = profile->source_bit_depth > 8 ? 8u : 4u;
-      profile->decoded_storage_bytes = pixels > UINT64_MAX / bytes_per_pixel ? UINT64_MAX : pixels * bytes_per_pixel;
-      return profile;
+      return avif_aom_detail::probe_image_dimensions(*decoder, display_path_for_user(path));
     } catch (const std::bad_alloc&) {
       return awj::compat::unexpected{"AVIF 尺寸探测内存不足。"};
     } catch (const std::length_error&) {
@@ -2334,6 +2339,16 @@ std::unique_ptr<ImageDecoder> make_avif_image_decoder(int decode_threads) {
   return std::make_unique<AvifImageDecoder>(decode_threads);
 }
 
+awj::compat::expected<ImageDimensions, std::string> probe_avif_memory_dimensions(std::span<const std::byte> bytes) {
+  avif_aom_detail::AvifDecoder decoder{avifDecoderCreate()};
+  if (!decoder) return awj::compat::unexpected{"无法创建 libavif decoder。"};
+  avif_aom_detail::configure_decoder(*decoder, false);
+  const auto status = avifDecoderSetIOMemory(decoder.get(), reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+  if (status != AVIF_RESULT_OK)
+    return awj::compat::unexpected{avif_aom_detail::avif_decode_error(status, decoder.get())};
+  return avif_aom_detail::probe_image_dimensions(*decoder, "内存 AVIF");
+}
+
 awj::compat::expected<bool, std::string> avif_has_sequence(const std::filesystem::path& path) {
   auto io = avif_aom_detail::make_avif_file_io(path);
   if (!io) return awj::compat::unexpected{io.error()};
@@ -2405,20 +2420,13 @@ class AvifAnimationReader final : public AnimationReader {
   }
 };
 
-awj::compat::expected<std::unique_ptr<AnimationReader>, std::string> open_avif_animation(
-    const std::filesystem::path& path, std::uint64_t budget, awj::compat::stop_token stop,
+static awj::compat::expected<std::unique_ptr<AnimationReader>, std::string> open_avif_animation_reader(
+    std::unique_ptr<AvifAnimationReader> reader, std::uint64_t budget, awj::compat::stop_token stop,
     int decode_threads, std::uint64_t* required_bytes) {
-  if (required_bytes) *required_bytes = 0;
-  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-  auto reader = std::make_unique<AvifAnimationReader>();
-  auto io = avif_aom_detail::make_avif_file_io(path);
-  if (!io) return awj::compat::unexpected{io.error()};
-  reader->io = std::move(*io); reader->budget = budget;
-  if (!reader->decoder) return awj::compat::unexpected{"无法创建 AVIF 动画解码器。"};
+  reader->budget = budget;
   avif_aom_detail::configure_decoder(*reader->decoder, true);
   reader->decode_threads = avif_aom_detail::codec_thread_count(decode_threads);
   reader->decoder->maxThreads = reader->decode_threads;
-  avifDecoderSetIO(reader->decoder.get(), &reader->io->io);
   if (auto parsed = avif_aom_detail::parse_primary_preferred(*reader->decoder); !parsed)
     return awj::compat::unexpected{parsed.error()};
   if (!reader->decoder->imageSequenceTrackPresent || reader->decoder->requestedSource != AVIF_DECODER_SOURCE_TRACKS)
@@ -2466,6 +2474,34 @@ awj::compat::expected<std::unique_ptr<AnimationReader>, std::string> open_avif_a
   }
   if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
   return std::unique_ptr<AnimationReader>{std::move(reader)};
+}
+
+awj::compat::expected<std::unique_ptr<AnimationReader>, std::string> open_avif_animation(
+    const std::filesystem::path& path, std::uint64_t budget, awj::compat::stop_token stop,
+    int decode_threads, std::uint64_t* required_bytes) {
+  if (required_bytes) *required_bytes = 0;
+  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+  auto io = avif_aom_detail::make_avif_file_io(path);
+  if (!io) return awj::compat::unexpected{io.error()};
+  auto reader = std::make_unique<AvifAnimationReader>();
+  if (!reader->decoder) return awj::compat::unexpected{"无法创建 AVIF 动画解码器。"};
+  reader->io = std::move(*io);
+  avifDecoderSetIO(reader->decoder.get(), &reader->io->io);
+  return open_avif_animation_reader(std::move(reader), budget, stop, decode_threads, required_bytes);
+}
+
+awj::compat::expected<std::unique_ptr<AnimationReader>, std::string> open_avif_animation(
+    std::span<const std::byte> bytes, std::uint64_t budget, awj::compat::stop_token stop,
+    int decode_threads, std::uint64_t* required_bytes) {
+  if (required_bytes) *required_bytes = 0;
+  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+  auto reader = std::make_unique<AvifAnimationReader>();
+  if (!reader->decoder) return awj::compat::unexpected{"无法创建 AVIF 动画解码器。"};
+  const auto status = avifDecoderSetIOMemory(
+      reader->decoder.get(), reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+  if (status != AVIF_RESULT_OK)
+    return awj::compat::unexpected{avif_aom_detail::avif_decode_error(status, reader->decoder.get())};
+  return open_avif_animation_reader(std::move(reader), budget, stop, decode_threads, required_bytes);
 }
 
 awj::compat::expected<ImageBuffer, std::string> parse_avif_container_info(const std::filesystem::path& path) {

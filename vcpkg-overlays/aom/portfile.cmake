@@ -1,12 +1,7 @@
-vcpkg_download_distfile(ARCHIVE
-    URLS "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz"
-    FILENAME "libaom-3.15.3.tar.gz"
-    SHA512 c2b32bf25c009e9d360d48cca4891c5894ccf5f37c05889755ee9301dce9d40693ba72d2681a369902706d7106b7fc91269a66b761f7cb85061f2b51963a6113
-)
-
-vcpkg_extract_source_archive(
-    SOURCE_PATH
-    ARCHIVE "${ARCHIVE}"
+vcpkg_from_git(
+    OUT_SOURCE_PATH SOURCE_PATH
+    URL https://aomedia.googlesource.com/aom
+    REF d05298bb390b6dab068284bfb6fc5e758f78b8e6
     PATCHES
         aom-rename-static.diff
         aom-uninitialized-pointer.diff

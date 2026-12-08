@@ -5,6 +5,7 @@ module;
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@ import awj.codec;
 import awj.animation;
 import awj.config;
 import awj.image;
+import awj.large_image_plan;
 import awj.resource_planner;
 
 export namespace awj {
@@ -39,10 +41,14 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
     awj::compat::stop_token stop_token = {});
 
 std::unique_ptr<ImageDecoder> make_avif_image_decoder(int decode_threads);
+awj::compat::expected<ImageDimensions, std::string> probe_avif_memory_dimensions(std::span<const std::byte> bytes);
 awj::compat::expected<bool, std::string> avif_has_sequence(const std::filesystem::path& path);
 awj::compat::expected<std::unique_ptr<AnimationReader>, std::string> open_avif_animation(
     const std::filesystem::path& path, std::uint64_t budget, awj::compat::stop_token stop,
     int decode_threads = 1, std::uint64_t* required_bytes = nullptr);
+awj::compat::expected<std::unique_ptr<AnimationReader>, std::string> open_avif_animation(
+    std::span<const std::byte> bytes, std::uint64_t budget, awj::compat::stop_token stop,
+    int decode_threads, std::uint64_t* required_bytes);
 awj::compat::expected<NativeEncodeResult, std::string> encode_avif_animation(
     AnimationReader& reader, const NativeEncodeSettings& settings,
     awj::compat::stop_token stop_token = {});

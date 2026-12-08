@@ -29,7 +29,6 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <mutex>
 #include <new>
 #include <optional>
 #include <random>
@@ -279,89 +278,9 @@ using awj::studio::select_first_large_image_from_state;
 
 namespace awj::studio {
 
-/// Probe whether the OpenGL driver exposes the functions FemtoVG needs
-/// (glCreateShader, OpenGL 2.0+). If not, force Slint to use the software
-/// renderer so the application starts instead of panicking.
-
-void ensure_slint_backend() {
-  // Respect an explicit user override.
-  char backend_override[2]{};
-  if (GetEnvironmentVariableA("SLINT_BACKEND", backend_override, sizeof(backend_override)) > 0) {
-    return;
-  }
-
-  static std::once_flag probe_once;
-  std::call_once(probe_once, [] {
-  if (!awj::studio::windows_caption_effects_available()) {
-    SetEnvironmentVariableA("SLINT_BACKEND", "software");
-    return;
-  }
-  HMODULE gl = LoadLibraryExW(L"opengl32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  if (gl == nullptr) {
-    SetEnvironmentVariableA("SLINT_BACKEND", "software");
-    return;
-  }
-
-  // Create a throwaway window so wglGetProcAddress has a current context.
-  WNDCLASSW wc{};
-  wc.lpfnWndProc = DefWindowProcW;
-  wc.hInstance = GetModuleHandleW(nullptr);
-  wc.lpszClassName = L"AWJGLProbe";
-  RegisterClassW(&wc);
-
-  HWND tmp = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 1, 1, nullptr,
-                             nullptr, wc.hInstance, nullptr);
-  HDC dc = tmp ? GetDC(tmp) : nullptr;
-
-  PIXELFORMATDESCRIPTOR pfd{};
-  pfd.nSize = sizeof(pfd);
-  pfd.nVersion = 1;
-  pfd.dwFlags = PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
-  pfd.iPixelType = PFD_TYPE_RGBA;
-  pfd.cColorBits = 32;
-  const int pixel_format = dc ? ChoosePixelFormat(dc, &pfd) : 0;
-  const bool pixel_format_ok = pixel_format != 0 && SetPixelFormat(dc, pixel_format, &pfd);
-
-  using WglCreateCtx = HGLRC(__stdcall*)(HDC);
-  auto wglCreateContext =
-      reinterpret_cast<WglCreateCtx>(GetProcAddress(gl, "wglCreateContext"));
-  const auto make_current = reinterpret_cast<decltype(&wglMakeCurrent)>(GetProcAddress(gl, "wglMakeCurrent"));
-  const auto delete_context = reinterpret_cast<decltype(&wglDeleteContext)>(GetProcAddress(gl, "wglDeleteContext"));
-  HGLRC ctx = pixel_format_ok && wglCreateContext && make_current && delete_context ? wglCreateContext(dc) : nullptr;
-
-  bool driver_ok = false;
-  if (ctx != nullptr) {
-    const bool current_ok = make_current(dc, ctx);
-
-    // glCreateShader lives in the ICD; opengl32.dll itself only forwards the
-    // request via wglGetProcAddress, which requires a current context.
-    using WglGetProc = void*(__stdcall*)(const char*);
-    auto wglGetProcAddress = reinterpret_cast<WglGetProc>(
-        GetProcAddress(gl, "wglGetProcAddress"));
-    driver_ok =
-        current_ok && wglGetProcAddress != nullptr &&
-        reinterpret_cast<std::uintptr_t>(wglGetProcAddress("glCreateShader")) > 3 &&
-        wglGetProcAddress("glCreateShader") != reinterpret_cast<void*>(-1);
-
-    make_current(nullptr, nullptr);
-    delete_context(ctx);
-  }
-
-  if (dc) ReleaseDC(tmp, dc);
-  if (tmp) DestroyWindow(tmp);
-  UnregisterClassW(wc.lpszClassName, wc.hInstance);
-  FreeLibrary(gl);
-
-  if (!driver_ok) {
-    SetEnvironmentVariableA("SLINT_BACKEND", "software");
-  }
-  });
-}
-
 int run_studio_ui(const wchar_t* health_event,
                   const wchar_t* installed_version) {
   try {
-    ensure_slint_backend();
     auto app = AwjStudio::create();
     app->set_native_window_icons(true);
     auto state = std::make_shared<UiState>();
@@ -950,7 +869,6 @@ int run_studio_ui(const wchar_t* health_event,
           run_ui_callback(weak, "更新主题状态失败", [&] {
             if (auto app = weak.lock()) {
               (*app)->set_system_dark_mode(windows_prefers_dark_mode());
-              apply_title_bar_theme((*app)->window(), effective_studio_dark_mode(**app));
             }
           });
         });
@@ -1454,7 +1372,6 @@ int run_shell_convert_window(int argc, wchar_t* argv[]) {
     }
     if (!*collected) return 0;
 
-    ensure_slint_backend();
     auto app = ShellConvertWindow::create();
     app->set_ui_font_family(to_shared(select_system_ui_font_family()));
     const bool dark_mode = shell_window_dark_mode();

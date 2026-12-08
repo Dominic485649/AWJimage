@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-AWJimage 是支持 Windows 和 Linux 的批量图片转换工具，提供图形界面和命令行。当前开发版本：**1.3.7**（本地候选），包含应用与 C ABI SDK。
+AWJimage 是支持 Windows 和 Linux 的批量图片转换工具，提供图形界面和命令行。当前开发版本：**1.4.0**（本地候选），包含应用与 C ABI SDK。
 
 ## 格式支持
 
@@ -26,9 +26,17 @@ JXL 自动位深按所选呈现的有效精度选择 10/12/16-bit，16-bit 源�
 从 [GitHub Releases](https://github.com/Dominic485649/AWJimage/releases) 下载已发布版本。
 
 - Windows x64：Windows 10 或更新版本，CPU 支持 AVX2。运行 `AWJ.exe` 打开界面，`AWJ.com` 用于命令行；`AWJ.com` 可独立转换；界面和右键转换需要两个程序位于同一目录。
-- Linux x64：CPU 支持 x86-64-v3，glibc 2.39 或更新版本，并安装 fontconfig、FreeType；桌面使用 X11 或 Wayland。运行 `./AWJ` 打开界面。
+- Linux x64：CPU 支持 x86-64-v3，glibc 2.39 或更新版本，并安装 fontconfig、FreeType 和 libstdc++；桌面使用 X11 或 Wayland。运行 `./AWJ` 打开界面。
 - 普通转换和视觉质量指标（luma、GMSD、MS-SSIM）统一使用 CPU；界面渲染仍支持图形加速与软件渲染。
 - 解压后保留程序旁的 `LICENSE` 和 `NOTICE.txt`。1.0.12 及更早版本请手动下载升级。
+
+Windows 界面默认使用 Skia + Direct3D 12 和 VSync。已在驱动中为窗口模式启用 G-SYNC 或 VRR 时，可用以下 PowerShell 7.4+ 命令启动 VRR 呈现。后续直接双击启动仍使用默认呈现方式。
+
+~~~powershell
+Start-Process .\AWJ.exe -Environment @{ AWJ_DX12_VRR = '1' }
+~~~
+
+Linux 界面优先使用 Skia + Vulkan。图形加速不可用时可使用软件渲染。
 
 ## 快速使用
 

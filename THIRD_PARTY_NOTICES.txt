@@ -1018,12 +1018,12 @@ source is published under AGPL-3.0 at the URL at the top of this file.
 -------------------------------------------------------------------------------
 
 Website:   https://www.libarchive.org/
-Source:    https://github.com/libarchive/libarchive/tree/v3.8.10
+Source:    https://github.com/libarchive/libarchive/tree/v3.8.11
 License:   BSD-style; upstream COPYING controls individual source files
 
 Copyright (c) 2003-2018 <author(s)> and individual libarchive contributors.
 
-AWJ uses libarchive v3.8.10 only to validate and extract signed update
+AWJ uses libarchive v3.8.11 only to validate and extract signed update
 archives.  The exact upstream source archive SHA-512 and overlay recipe are
 published in `vcpkg-overlays/libarchive`; its upstream COPYING file is
 reproduced below.
@@ -1147,7 +1147,7 @@ Used privately for targets whose standard library lacks expected.
 -------------------------------------------------------------------------------
 34. fmt (private target formatting)
 -------------------------------------------------------------------------------
-Version: 12.2.0, commit 1be298e1bd68957e4cd352e1f676f00e07dcfb57
+Version: 12.2.1, commit 208219daff58f2a7438f6931cc2ddc358acf33ef
 Source: https://github.com/fmtlib/fmt
 License: MIT; complete copyright and terms: licenses/fmt-MIT.txt
 Statically incorporated when the selected target needs formatting compatibility.
@@ -1156,3 +1156,23 @@ Archive and retained-source identities: cmake/stdlib-compat-dependencies.json.
 -------------------------------------------------------------------------------
 END OF THIRD-PARTY NOTICES
 -------------------------------------------------------------------------------
+
+===============================================================================
+35. Skia and rust-skia (desktop renderer)
+===============================================================================
+Skia:      https://skia.org/ (BSD 3-Clause, licenses/skia-BSD.txt)
+rust-skia: https://github.com/rust-skia/rust-skia (MIT, licenses/rust-skia-MIT.txt)
+
+===============================================================================
+36. wgpu (desktop graphics presentation)
+===============================================================================
+Website:   https://wgpu.rs/
+License:   MIT OR Apache-2.0 (licenses/wgpu-MIT.txt, licenses/wgpu-Apache-2.0.txt)
+
+===============================================================================
+37. Third-party components distributed with Skia
+===============================================================================
+D3D12 Memory Allocator and Vulkan Memory Allocator are licensed under MIT.
+The respective license texts are in licenses/skia-D3D12MemoryAllocator-MIT.txt
+and licenses/skia-VulkanMemoryAllocator-MIT.txt. Expat's license is in
+licenses/skia-expat-MIT.txt.

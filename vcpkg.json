@@ -1,6 +1,6 @@
 {
   "name": "awjimage",
-  "version": "1.3.7",
+  "version": "1.4.0",
   "dependencies": [
     "aom",
     "dav1d",
@@ -29,6 +29,7 @@
     "libwebp",
     {
       "name": "libyuv",
+      "features": ["jpeg"],
       "platform": "windows"
     },
     "scnlib",

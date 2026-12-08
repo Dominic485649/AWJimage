@@ -184,6 +184,7 @@ Ensure-VcpkgManifestPackages $VcpkgRoot $VcpkgTriplet @(
     "libplacebo",
     "aom",
     "dav1d",
+    "lcms",
     "libyuv",
     "libsodium",
     "nlohmann-json"
@@ -215,7 +216,11 @@ $PinnedFetchContentPatchedFiles = @{
         " M internal/backends/winit/event_loop.rs",
         " M internal/backends/winit/winitwindowadapter.rs",
         " M internal/core/window.rs",
-        " M internal/renderers/femtovg/itemrenderer.rs"
+        " M internal/renderers/femtovg/itemrenderer.rs",
+        " M internal/backends/winit/frame_throttle.rs",
+        " M internal/common/enums.rs",
+        " M internal/compiler/widgets/fluent/scrollview.slint",
+        " M internal/renderers/skia/wgpu_30_surface.rs"
     )
 }
 $FetchContentSourceOverrides = @()

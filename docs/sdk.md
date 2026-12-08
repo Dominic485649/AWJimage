@@ -146,7 +146,9 @@ HMOS 回执使用 `kind=sdk`、`mode=formal`、`status=cross-linked`、`validati
 
 ## 自动 SDR/HDR 编码
 
-`awj_encode` 与文件转换共用呈现策略。C ABI v1 输入是一帧像素，没有第二呈现／Gain Map 输入字段，因此外部软件已重建后提交的 HDR 帧仍视为当前单层，不凭来源猜测缺失的 SDR。
+`awj_encode` 与文件转换共用呈现策略。外部软件传入的单帧 HDR 仍视为单层。
+
+带有 `AWJ_CAP_ENCODED_IMAGES` 的构建可用 `awj_transcode_image` 直接提交含 ISO 21496-1 增益图的 JPEG、静态 HEIF 或 AVIF 字节。调用在内存中同步解码和编码。调用方需保留输入至返回，使用 `awj_result_release` 释放结果。双层输出使用与桌面文件转换相同的呈现策略。读取无 ICC、无色彩标记的 HEIF 或静态 AVIF 时，可将 `assume_untagged_srgb` 设为 `1` 明确采用 sRGB。混合 AVIF 按原始码流位置区分独立主图与借用序列采样的封面。独立主图走静态输出。纯序列输出 AVIF 或 WebP 时保留动画，输出 PNG、JPEGli 或 JXL 时处理首帧。
 
 | 单帧输入 | PNG / JXL / AVIF | JPEGli | WebP |
 | --- | --- | --- | --- |

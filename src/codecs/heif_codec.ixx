@@ -1010,14 +1010,23 @@ class HeifImageDecoder final : public ImageDecoder {
       if (!bytes) {
         return awj::compat::unexpected{bytes.error()};
       }
+      return probe_memory_dimensions(*bytes, display_path_for_user(path));
+    } catch (const std::filesystem::filesystem_error&) {
+      return awj::compat::unexpected{"HEIC 尺寸探测文件系统访问失败。"};
+    }
+  }
+
+  awj::compat::expected<ImageDimensions, std::string> probe_memory_dimensions(
+      std::span<const std::byte> bytes, std::string_view source_name) const {
+    try {
       auto context = heif_detail::make_context();
       if (!context) {
         return awj::compat::unexpected{"无法创建 libheif context。"};
       }
       auto handle = heif_detail::open_primary_image(
-          context.get(), *bytes, display_path_for_user(path));
+          context.get(), bytes, source_name);
       if (!handle) {
-        const std::string_view raw{reinterpret_cast<const char*>(bytes->data()), bytes->size()};
+        const std::string_view raw{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
         if (raw.find("urn:com:apple:photo:2020:aux:hdrgainmap") != raw.npos || raw.find("tmap") != raw.npos)
           return awj::compat::unexpected{"Gain Map: ISO 21496-1: " + handle.error()};
         return awj::compat::unexpected{handle.error()};
@@ -1064,8 +1073,6 @@ class HeifImageDecoder final : public ImageDecoder {
       return awj::compat::unexpected{"HEIC 尺寸探测内存不足。"};
     } catch (const std::length_error&) {
       return awj::compat::unexpected{"HEIC 尺寸探测数据超过运行时限制。"};
-    } catch (const std::filesystem::filesystem_error&) {
-      return awj::compat::unexpected{"HEIC 尺寸探测文件系统访问失败。"};
     }
   }
 

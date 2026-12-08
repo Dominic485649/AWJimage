@@ -177,7 +177,7 @@ void set_environment(const char* name, const char* value) {
 }
 
 void select_renderer(float scale) {
-  set_environment("SLINT_BACKEND", "winit-femtovg");
+  set_environment("SLINT_BACKEND", "winit-skia");
   // Winit 创建后端时读取缩放覆盖，因此各比例使用独立进程。
   // set_const_scale_factor 会在首次调用后锁定属性，不能用于动态切换。
   const std::string value = std::to_string(scale);
@@ -242,12 +242,12 @@ Options parse_options(int argc, char** argv) {
 
 int run(const Options& options) {
   select_renderer(options.scale);
-  bool saw_opengl = false;
+  bool saw_wgpu = false;
   auto app = TextRenderingFixture::create();
   app->set_family(slint::SharedString{options.family});
   if (app->window().set_rendering_notifier(
-          [&saw_opengl](slint::RenderingState, slint::GraphicsAPI api) {
-            saw_opengl = saw_opengl || api == slint::GraphicsAPI::NativeOpenGL;
+          [&saw_wgpu](slint::RenderingState, slint::GraphicsAPI api) {
+            saw_wgpu = saw_wgpu || api == slint::GraphicsAPI::Inaccessible;
           })) {
     throw std::runtime_error("real GPU rendering notifier unavailable; no headless/software substitute is allowed");
   }
@@ -290,7 +290,7 @@ int run(const Options& options) {
       }
       if (std::fabs(app->window().scale_factor() - scale) > 0.001f)
         throw std::runtime_error("native window ignored the requested test scale factor");
-      if (!saw_opengl) throw std::runtime_error("snapshot did not exercise the OpenGL renderer");
+      if (!saw_wgpu) throw std::runtime_error("snapshot did not exercise the Skia renderer");
 #ifdef _WIN32
       if (!app->window().win32_hwnd()) throw std::runtime_error("snapshot did not use a real Win32 window");
 #endif
@@ -337,7 +337,7 @@ int run(const Options& options) {
   });
   app->show();
   std::fprintf(stderr,
-      "text-pixels requested_backend=winit-femtovg family=\"%s\" font_size=12px "
+      "text-pixels requested_backend=winit-skia family=\"%s\" font_size=12px "
       "weight=400 scale=%.2f offsets=%zu "
       "max_ink_error=%.3f max_material_mismatch=%.3f translation=+/-1px\n",
       options.family.c_str(), double(options.scale), offsets.size(),
@@ -361,7 +361,7 @@ int run(const Options& options) {
   }
   std::fprintf(stderr,
       "RESULT text-pixels %s snapshots=%zu comparisons=%zu failures=%zu "
-      "api=NativeOpenGL same_window=yes\n",
+      "api=Skia/wgpu same_window=yes\n",
       failures ? "FAIL" : "PASS", case_index, comparisons, failures);
   return failures ? 1 : 0;
 }

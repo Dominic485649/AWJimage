@@ -1885,7 +1885,93 @@ class NativeBackend final {
     return operation.encode_memory_operation(std::move(decoded), stop_token);
   }
 
+  awj::compat::expected<NativeEncodeResult, std::string> encode_animation_memory(
+      std::unique_ptr<AnimationReader> reader, std::uint64_t compressed_bytes,
+      awj::compat::stop_token stop_token) const {
+    if (!memory_policy_) return awj::compat::unexpected{memory_policy_.error()};
+    if (resource_plan_error_) return awj::compat::unexpected{*resource_plan_error_};
+    const encoding_defaults::ScopedMemoryPolicy memory_scope{*memory_policy_};
+    auto operation = *this;
+    if (stop_token.stop_requested() || operation.refresh_cpu_budget() < 1)
+      return awj::compat::unexpected{"任务已取消。"};
+    const ImageFile source{.bytes = compressed_bytes};
+    EncodeResult result{.output_path = fs::path{std::wstring{L"memory"} + output_extension_for(cfg_)}};
+    auto encoded = operation.encode_opened_animation(std::move(reader), source, result, {}, stop_token);
+    if (!encoded) return awj::compat::unexpected{encoded.error()};
+    return std::move(encoded->encoded);
+  }
+
  private:
+  struct EncodedAnimation {
+    NativeEncodeResult encoded;
+    std::string decoder_id;
+    bool zero_delay_adjusted;
+    bool multiple_frames;
+    int speed;
+  };
+
+  awj::compat::expected<EncodedAnimation, std::string> encode_opened_animation(
+      std::unique_ptr<AnimationReader> opened, const ImageFile& image, EncodeResult& result,
+      const EncodeOverrides& overrides, awj::compat::stop_token stop_token) const {
+    // Reader/序列编码器会跨帧保留线程配置，整段同步生命周期固定已授权额度。
+    if (cpu_budget_) cpu_pinned_ = true;
+    const auto frame_count = opened->info().durations.size();
+    if (cfg_.avif_layers.enabled() && frame_count > 1)
+      return awj::compat::unexpected{"AVIF 渐进式仅支持静态图，不能与多帧动画组合。"};
+    if (cfg_.visual_quality && *cfg_.visual_quality < 100 && frame_count > 1) {
+      return awj::compat::unexpected{"动画输出暂不支持视觉质量搜索；请使用编码质量预设。动画不会降为单图。"};
+    }
+    auto reader = [&] {
+      native_backend_detail::ScopedStageTimer timer{result.prepare_seconds};
+      return native_backend_detail::GeometryAnimationReader{std::move(opened), cfg_, resources_, result, reserve_memory_};
+    }();
+    result.decode_stage = "animation.decode";
+    auto next = reader.next(stop_token);
+    if (!next || !*next) {
+      return awj::compat::unexpected{next ? "动画不包含帧。" : next.error()};
+    }
+    ImageDecodeResult first{};
+    auto prepared = [&] {
+      native_backend_detail::ScopedStageTimer timer{result.prepare_seconds};
+      first = ImageDecodeResult{.image = reader.frame(), .decoder_id = reader.info().decoder_id};
+      return prepare_encoding(image, first, {});
+    }();
+    // 单帧使用普通编码；多帧也先按真实首帧计划取得预约，再释放借用副本。
+    if (!prepared) return awj::compat::unexpected{prepared.error().message};
+    const auto admitted = [&] {
+      native_backend_detail::ScopedStageTimer timer{result.prepare_seconds};
+      return admit_encoding_memory(result, first, prepared->settings, image.bytes, reader.memory_usage_bytes());
+    }();
+    if (!admitted) return awj::compat::unexpected{result.message};
+    if (frame_count > 1) first.image.planes.clear();
+    reader.bind_encoding_memory(prepared->settings);
+    if (prepared->settings.avif_grid_plan || overrides.avif_grid_plan)
+      return awj::compat::unexpected{"动画 AVIF 不能使用静态 Grid；请通过尺寸限制缩小画布。"};
+    if (cfg_.frame_progress) {
+      prepared->settings.frame_progress = [&](std::size_t completed, std::size_t total) {
+        cfg_.frame_progress(image.index, completed, total);
+      };
+    }
+    auto encoded = [&] {
+      auto timer = reader.time_encode(result.encode_seconds);
+      return frame_count == 1
+          ? execute_encode(first, prepared->encoder.get(), prepared->settings, result.output_path, stop_token,
+              result, image.bytes, reader.memory_usage_bytes())
+          : cfg_.output_format == OutputFormat::webp
+              ? encode_webp_animation(reader, prepared->settings, stop_token)
+              : encode_avif_animation(reader, prepared->settings, stop_token);
+    }();
+    if (!encoded) return awj::compat::unexpected{encoded.error()};
+    if (frame_count > 1) {
+      // 编码外层墙钟包含同步 next()；只发布排除嵌套读取后的 encode 区间，避免重复计帧。
+      encoded->diagnostics.timing.encode_seconds = result.encode_seconds;
+    }
+    if (frame_count == 1 && prepared->settings.frame_progress)
+      prepared->settings.frame_progress(1, 1);
+    return EncodedAnimation{std::move(*encoded), std::move(first.decoder_id), reader.info().zero_delay_adjusted,
+        frame_count > 1, prepared->settings.speed};
+  }
+
   awj::compat::expected<NativeEncodeResult, std::string> encode_memory_operation(
       ImageDecodeResult decoded, awj::compat::stop_token stop_token) const {
     if (!memory_policy_) return awj::compat::unexpected{memory_policy_.error()};
@@ -2923,67 +3009,14 @@ class NativeBackend final {
         }();
         if (!opened) return animation_failed(opened.error());
         if (*opened) {
-          // Reader/序列编码器会跨帧保留线程配置，整段同步生命周期固定已授权额度。
-          if (cpu_budget_) cpu_pinned_ = true;
-          if (cfg_.avif_layers.enabled() && (*opened)->info().durations.size() > 1)
-            return animation_failed("AVIF 渐进式仅支持静态图，不能与多帧动画组合。");
-          if (cfg_.visual_quality && *cfg_.visual_quality < 100 && (*opened)->info().durations.size() > 1) {
-            return animation_failed("动画输出暂不支持视觉质量搜索；请使用编码质量预设。动画不会降为单图。");
-          }
-          auto reader = [&] {
-            native_backend_detail::ScopedStageTimer timer{result.prepare_seconds};
-            return native_backend_detail::GeometryAnimationReader{std::move(*opened), cfg_, resources_, result, reserve_memory_};
-          }();
-          result.decode_stage = "animation.decode";
-          auto next = reader.next(stop_token);
-          if (!next || !*next) {
-            return animation_failed(next ? "动画不包含帧。" : next.error());
-          }
-          ImageDecodeResult first{};
-          auto prepared = [&] {
-            native_backend_detail::ScopedStageTimer timer{result.prepare_seconds};
-            first = ImageDecodeResult{.image = reader.frame(), .decoder_id = reader.info().decoder_id};
-            return prepare_encoding(image, first, {});
-          }();
-          // 单帧使用普通编码；多帧也先按真实首帧计划取得预约，再释放借用副本。
-          if (!prepared) return animation_failed(prepared.error().message);
-          const auto admitted = [&] {
-            native_backend_detail::ScopedStageTimer timer{result.prepare_seconds};
-            return admit_encoding_memory(result, first, prepared->settings, image.bytes, reader.memory_usage_bytes());
-          }();
-          if (!admitted) return result;
-          if (reader.info().durations.size() > 1) first.image.planes.clear();
-          reader.bind_encoding_memory(prepared->settings);
-          if (prepared->settings.avif_grid_plan || overrides.avif_grid_plan) {
-            mark_failed(result, "动画 AVIF 不能使用静态 Grid；请通过尺寸限制缩小画布。"); return result;
-          }
-          if (cfg_.frame_progress) {
-            prepared->settings.frame_progress = [&](std::size_t completed, std::size_t total) {
-              cfg_.frame_progress(image.index, completed, total);
-            };
-          }
-          auto encoded = [&] {
-            auto timer = reader.time_encode(result.encode_seconds);
-            return reader.info().durations.size() == 1
-                ? execute_encode(first, prepared->encoder.get(), prepared->settings, result.output_path, stop_token,
-                    result, image.bytes, reader.memory_usage_bytes())
-                : cfg_.output_format == OutputFormat::webp
-                    ? encode_webp_animation(reader, prepared->settings, stop_token)
-                    : encode_avif_animation(reader, prepared->settings, stop_token);
-          }();
+          auto encoded = encode_opened_animation(std::move(*opened), image, result, overrides, stop_token);
           if (!encoded) return animation_failed(encoded.error());
-          if (reader.info().durations.size() > 1) {
-            // 编码外层墙钟包含同步 next()；只发布排除嵌套读取后的 encode 区间，避免重复计帧。
-            encoded->diagnostics.timing.encode_seconds = result.encode_seconds;
-          }
-          if (reader.info().durations.size() == 1 && prepared->settings.frame_progress)
-            prepared->settings.frame_progress(1, 1);
-          auto finished = finalize_result(result, std::move(*encoded), first, false,
-              {}, started, stop_token);
-          if (finished.ok && reader.info().zero_delay_adjusted) {
+          auto finished = finalize_result(result, std::move(encoded->encoded),
+              ImageDecodeResult{.decoder_id = std::move(encoded->decoder_id)}, false, {}, started, stop_token);
+          if (finished.ok && encoded->zero_delay_adjusted) {
             finished.message = "OK；零时长帧已按 GIF 10ms / APNG、WebP 1ms 编码。";
           }
-          if (finished.ok && cfg_.output_format == OutputFormat::avif && reader.info().durations.size() > 1 && prepared->settings.speed >= 7)
+          if (finished.ok && cfg_.output_format == OutputFormat::avif && encoded->multiple_frames && encoded->speed >= 7)
             finished.message += "；速度 7–10 使用实时编码路径（10 对应 AOM CPU 9）";
           return finished;
         }

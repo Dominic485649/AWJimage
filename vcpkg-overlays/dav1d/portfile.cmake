@@ -1,7 +1,7 @@
 vcpkg_download_distfile(ARCHIVE
-    URLS "https://github.com/videolan/dav1d/archive/refs/tags/1.5.4.tar.gz"
-    FILENAME "dav1d-1.5.4.tar.gz"
-    SHA512 7ee5906640495919462b2242c44a8c3cc577fdda52fc25257792f6df919429d54e4a48c315a7a11759385f044f68d3d6573fd720853f447e2d8520a13693827f
+    URLS "https://github.com/videolan/dav1d/archive/refs/tags/1.5.5.tar.gz"
+    FILENAME "dav1d-1.5.5.tar.gz"
+    SHA512 1bd117c17b6cb0a40278d87c068e76bffef80baa196662b08711b9fa4b10b8ac37fecb2ba00c77cfac9c3d1d94eb3e942663f7bf0fa3e4168723e4d08d937152
 )
 
 vcpkg_extract_source_archive(

@@ -73,6 +73,11 @@ typedef uint32_t awj_pixel_format;
 #define AWJ_CAP_SHARED_MEMORY (UINT64_C(1) << 3)
 #define AWJ_CAP_FRAME_STREAM (UINT64_C(1) << 4)
 #define AWJ_CAP_FFMPEG (UINT64_C(1) << 5)
+#define AWJ_CAP_ENCODED_IMAGES (UINT64_C(1) << 6)
+
+#define AWJ_INPUT_JPEG_GAIN_MAP 1u
+#define AWJ_INPUT_HEIF 2u
+#define AWJ_INPUT_AVIF 3u
 
 /* data 是分配区起点；offset 是第一行位置。负 stride 的首行可位于分配区末端。
  * size 覆盖所有被访问的字节；SDK 不读取 padding。CPU 样本采用小端存储。
@@ -205,6 +210,11 @@ AWJ_API awj_status AWJ_CALL awj_frame_row(const awj_frame* frame, uint32_t plane
 /* 同步处理；输入不会写入/释放。每个结果由库拥有，以 result_release 释放。 */
 AWJ_API awj_status AWJ_CALL awj_encode(awj_context* context, const awj_frame* frame,
                                      const awj_encode_options* options, awj_result** output);
+/* 同步处理完整 ISO 增益图 JPEG、静态 HEIF 或 AVIF。输入只借用至返回，
+ * HDR/SDR 的保留策略由目标格式决定，结果仍由 awj_result_release 释放。 */
+AWJ_API awj_status AWJ_CALL awj_transcode_image(awj_context* context, uint32_t input_format,
+    const uint8_t* data, uint64_t size, uint32_t assume_untagged_srgb,
+    const awj_encode_options* options, awj_result** output);
 AWJ_API void AWJ_CALL awj_result_release(awj_result* result);
 AWJ_API const uint8_t* AWJ_CALL awj_result_data(const awj_result* result);
 AWJ_API uint64_t AWJ_CALL awj_result_size(const awj_result* result);

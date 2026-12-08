@@ -492,6 +492,9 @@ void verify_factory(const fs::path& path, const Bytes& bytes, unsigned width, un
   auto dimensions = decoder->probe_dimensions(path);
   const auto& size = value(dimensions, "factory probe_dimensions");
   require(size.width == width && size.height == height, "factory probe selected sequence dimensions instead of primary");
+  auto memory_dimensions = awj::probe_avif_memory_dimensions(bytes);
+  const auto& memory_size = value(memory_dimensions, "memory probe dimensions");
+  require(memory_size.width == width && memory_size.height == height, "memory probe chose different source dimensions");
   auto file = decoder->decode(path);
   pixels(value(file, "factory file decode").image, width, height, color);
   auto memory = decoder->decode_memory(bytes, "generated AVIF hybrid regression");
@@ -517,6 +520,8 @@ void verify_still(const fs::path& path, const Bytes& bytes, unsigned width, unsi
   require(!value(sequence, "static avif_has_sequence"), "independent primary routed to a sequence");
   auto route = awj::input_uses_animation_reader(path);
   require(!value(route, "static animation route"), "static primary used generic animation routing");
+  auto memory_reader = awj::open_avif_animation(bytes, finite_budget, {}, 1, nullptr);
+  require(!value(memory_reader, "static memory animation open"), "memory animation open discarded the primary");
   for (std::uint64_t budget : {std::uint64_t{0}, finite_budget}) {
     auto direct = awj::open_avif_animation(path, budget, {});
     require(!value(direct, "static direct animation open"), "direct animation open discarded the primary");
@@ -556,6 +561,10 @@ void verify_animation(const fs::path& path, const Bytes& bytes, std::optional<Co
   require(value(sequence, "sequence avif_has_sequence"), "pure animation was routed as a still");
   auto route = awj::input_uses_animation_reader(path);
   require(value(route, "sequence generic route"), "pure animation bypassed the reader");
+  auto memory = awj::open_avif_animation(bytes, finite_budget, {}, 1, nullptr);
+  auto& memory_reader = value(memory, "sequence memory animation open");
+  require(bool(memory_reader), "memory animation open returned an empty reader");
+  verify_reader(*memory_reader);
   for (std::uint64_t budget : {std::uint64_t{0}, finite_budget}) {
     auto direct = awj::open_avif_animation(path, budget, {});
     auto& direct_reader = value(direct, "sequence direct open");
@@ -572,11 +581,13 @@ void verify_rejected(const fs::path& path, const Bytes& bytes) {
   auto decoder = awj::make_avif_image_decoder(1);
   require(bool(decoder), "factory omitted decoder for rejection test");
   rejected(decoder->probe_dimensions(path), "invalid primary probe");
+  rejected(awj::probe_avif_memory_dimensions(bytes), "invalid primary memory probe");
   rejected(decoder->decode(path), "invalid primary file decode");
   rejected(decoder->decode_memory(bytes, "invalid AVIF primary association"), "invalid primary memory decode");
   rejected(awj::parse_avif_container_info(path), "invalid primary passthrough");
   rejected(awj::avif_has_sequence(path), "invalid primary avif_has_sequence");
   rejected(awj::input_uses_animation_reader(path), "invalid primary generic route");
+  rejected(awj::open_avif_animation(bytes, finite_budget, {}, 1, nullptr), "invalid primary memory animation open");
   for (std::uint64_t budget : {std::uint64_t{0}, finite_budget}) {
     rejected(awj::open_avif_animation(path, budget, {}), "invalid primary direct animation open");
     rejected(awj::open_animation(path, budget), "invalid primary generic animation open");

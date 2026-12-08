@@ -2,7 +2,7 @@
 
 [中文](README.md)
 
-AWJimage is a batch image converter for Windows and Linux, with a desktop interface and CLI. Current development version: **1.3.7** (local candidate), including the application and C ABI SDK.
+AWJimage is a batch image converter for Windows and Linux, with a desktop interface and CLI. Current development version: **1.4.0** (local candidate), including the application and C ABI SDK.
 
 ## Formats
 
@@ -26,9 +26,17 @@ Formats share one target-pixel conversion stage, with Spline36 for geometric res
 Download published builds from [GitHub Releases](https://github.com/Dominic485649/AWJimage/releases).
 
 - Windows x64: Windows 10 or newer and an AVX2 CPU. Open `AWJ.exe` for the desktop interface; use `AWJ.com` for the CLI. AWJ.com can convert independently; the GUI and context-menu converter require both programs in the same directory.
-- Linux x64: an x86-64-v3 CPU, glibc 2.39 or newer, fontconfig and FreeType; X11 or Wayland for the desktop interface. Run `./AWJ` to open it.
+- Linux x64: an x86-64-v3 CPU, glibc 2.39 or newer, fontconfig, FreeType and libstdc++; X11 or Wayland for the desktop interface. Run `./AWJ` to open it.
 - Conversion and visual-quality metrics (luma, GMSD and MS-SSIM) use the CPU. The interface continues to support hardware-accelerated and software rendering.
 - Keep `LICENSE` and `NOTICE.txt` beside the application. Versions 1.0.12 and earlier require a manual upgrade.
+
+The Windows interface uses Skia with Direct3D 12 and VSync by default. With windowed G-SYNC or VRR already enabled in the driver, use this PowerShell 7.4+ command to request VRR presentation. Launching the executable normally continues to use the default presentation mode.
+
+~~~powershell
+Start-Process .\AWJ.exe -Environment @{ AWJ_DX12_VRR = '1' }
+~~~
+
+The Linux interface prefers Skia with Vulkan. Software rendering is available when hardware acceleration is unavailable.
 
 ## Quick start
 

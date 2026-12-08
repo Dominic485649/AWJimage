@@ -98,9 +98,9 @@ int verify_font_rendering_snapshots(const std::filesystem::path& directory, floa
   app->window().window_handle().set_const_scale_factor(scale);
   const slint::PhysicalSize size{{static_cast<std::uint32_t>(std::lround(1171 * scale)),
                                   static_cast<std::uint32_t>(std::lround(800 * scale))}};
-  bool saw_opengl = false;
+  bool saw_wgpu = false;
   if (app->window().set_rendering_notifier([&](slint::RenderingState, slint::GraphicsAPI api) {
-        saw_opengl = saw_opengl || api == slint::GraphicsAPI::NativeOpenGL;
+        saw_wgpu = saw_wgpu || api == slint::GraphicsAPI::Inaccessible;
       })) return fail("正式界面截图必须使用可核对的原生 GPU 渲染器");
   const auto click_navigation = [&](std::string_view id) {
     const auto elements = slint::testing::ElementHandle::find_by_element_id(app, id);
@@ -137,13 +137,13 @@ int verify_font_rendering_snapshots(const std::filesystem::path& directory, floa
       const auto snapshot = app->window().take_snapshot();
       const auto actual_size = app->window().size();
       if (!snapshot || snapshot->width() != size.width || snapshot->height() != size.height ||
-          actual_size.width != size.width || actual_size.height != size.height || !saw_opengl) {
+          actual_size.width != size.width || actual_size.height != size.height || !saw_wgpu) {
         if (++frame_attempts < 60) return;
         std::fprintf(stderr,
             "font-rendering frame requested=%ux%u window=%ux%u snapshot=%ux%u opengl=%s\n",
             size.width, size.height, actual_size.width, actual_size.height,
             snapshot ? snapshot->width() : 0, snapshot ? snapshot->height() : 0,
-            saw_opengl ? "yes" : "no");
+            saw_wgpu ? "yes" : "no");
         finish("原生窗口未生成请求尺寸的 GPU 帧");
         return;
       }
@@ -174,7 +174,7 @@ int verify_font_rendering_snapshots(const std::filesystem::path& directory, floa
         finish("无法写入正式界面原始 GPU 帧");
         return;
       }
-      std::printf("font-rendering frame theme=%d size=%ux%u scale=%.3f api=NativeOpenGL\n",
+      std::printf("font-rendering frame theme=%d size=%ux%u scale=%.3f api=Skia/wgpu\n",
                   theme, snapshot->width(), snapshot->height(), double(app->window().scale_factor()));
       ++captured;
       if (theme == 1) {
@@ -202,8 +202,8 @@ int verify_font_rendering_snapshots(const std::filesystem::path& directory, floa
   frames.stop();
   timeout.stop();
   if (error) return fail(*error);
-  if (captured != 2 || !navigation_checked || !saw_opengl) return fail("正式界面截图没有完成全部检查");
-  std::printf("font-rendering snapshots scale=%.2f family=%s navigation=pass api=NativeOpenGL\n",
+  if (captured != 2 || !navigation_checked || !saw_wgpu) return fail("正式界面截图没有完成全部检查");
+  std::printf("font-rendering snapshots scale=%.2f family=%s navigation=pass api=Skia/wgpu\n",
               scale, family.c_str());
   return 0;
 }
@@ -565,7 +565,7 @@ int verify_memory_policy_native_snapshots(const std::filesystem::path& directory
       !std::isfinite(width) || width < 800 || width > 1800)
     return fail("内存截图的缩放或逻辑宽度不受支持。");
   if (!std::filesystem::create_directory(directory)) return fail("内存截图目录必须为新目录。");
-  bool saw_opengl = false;
+  bool saw_wgpu = false;
   auto app = AwjStudio::create();
   app->window().window_handle().set_const_scale_factor(scale);
   app->set_current_version(AWJ_UI_VERSION);
@@ -575,7 +575,7 @@ int verify_memory_policy_native_snapshots(const std::filesystem::path& directory
   const slint::PhysicalSize requested{{static_cast<std::uint32_t>(std::lround(width * scale)),
                                        static_cast<std::uint32_t>(std::lround(1000 * scale))}};
   if (app->window().set_rendering_notifier([&](slint::RenderingState, slint::GraphicsAPI api) {
-        saw_opengl = saw_opengl || api == slint::GraphicsAPI::NativeOpenGL;
+        saw_wgpu = saw_wgpu || api == slint::GraphicsAPI::Inaccessible;
       })) return fail("内存参数像素验证需要真实原生渲染器。");
   std::optional<std::string> error;
   int state = 0, captured = 0, frame_attempts = 0;
@@ -587,7 +587,7 @@ int verify_memory_policy_native_snapshots(const std::filesystem::path& directory
     slint::quit_event_loop();
   };
   slint::Timer frames;
-  // Winit 必须先运行事件循环才能创建窗口和恢复 OpenGL 表面。
+  // Winit 必须先运行事件循环才能创建窗口和恢复 Skia 表面。
   frames.start(slint::TimerMode::Repeated, std::chrono::milliseconds{50}, [&] {
     try {
       if (!size_requested) {
@@ -598,13 +598,13 @@ int verify_memory_policy_native_snapshots(const std::filesystem::path& directory
       const auto snapshot = app->window().take_snapshot();
       const auto actual = app->window().size();
       if (!snapshot || snapshot->width() != requested.width || snapshot->height() != requested.height ||
-          actual.width != requested.width || actual.height != requested.height || !saw_opengl) {
+          actual.width != requested.width || actual.height != requested.height || !saw_wgpu) {
         if (++frame_attempts < 60) return;
         std::fprintf(stderr, "memory-native requested=%ux%u window=%ux%u snapshot=%ux%u opengl=%s\n",
             requested.width, requested.height, actual.width, actual.height,
             snapshot ? snapshot->width() : 0, snapshot ? snapshot->height() : 0,
-            saw_opengl ? "yes" : "no");
-        finish("原生窗口没有生成请求尺寸的 OpenGL 帧。");
+            saw_wgpu ? "yes" : "no");
+        finish("原生窗口没有生成请求尺寸的 Skia 帧。");
         return;
       }
       frame_attempts = 0;
@@ -660,7 +660,7 @@ int verify_memory_policy_native_snapshots(const std::filesystem::path& directory
         }
         ++captured;
       }
-      std::printf("memory-native language=%s theme=%d view=%d unlocked=%d size=%ux%u scale=%.2f api=NativeOpenGL controls=passed\n",
+      std::printf("memory-native language=%s theme=%d view=%d unlocked=%d size=%ux%u scale=%.2f api=Skia/wgpu controls=passed\n",
           language ? "en" : "zh", theme, view, stage, snapshot->width(), snapshot->height(), double(scale));
       std::fflush(stdout);
       ++state;
@@ -683,7 +683,7 @@ int verify_memory_policy_native_snapshots(const std::filesystem::path& directory
   slint::run_event_loop();
   frames.stop(); timeout.stop();
   if (error) return fail(*error);
-  if (state != 24 || captured != 8 || !saw_opengl)
+  if (state != 24 || captured != 8 || !saw_wgpu)
     return fail("原生内存截图未完成中英、明暗、普通/菜单/设置与解除前后全部检查。");
   std::printf("memory-policy-snapshots scale=%.2f states=%d representative-frames=%d result=passed\n",
       double(scale), state, captured);
@@ -973,7 +973,8 @@ int verify_queue_stage_detail(const slint::ComponentHandle<AwjStudio>& app,
     const auto encoder = find_one(app, english ? "Encoder: aom  ·  Threads: 1"
                                               : "编码器：aom  ·  线程：1", Role::Text);
     if (!timing || !encoder)
-      return fail("resize stage or separate encoder thread label disappeared after translation");
+      return fail(awj::compat::format("Missing queue timing text: width={} english={} row={} stages={} encoder={}",
+          window_width, english, index, timing.has_value(), encoder.has_value()));
     const auto position = timing->absolute_position();
     const auto size = timing->size();
     if (position.x < 0 || size.width <= 0 || size.height <= 0 ||
@@ -1435,9 +1436,26 @@ int verify_font_hover_stability() {
   slint::cbindgen_private::slint_testing_use_native_popup(&app->window().window_handle(), false);
   const auto combo = slint::testing::ElementHandle::find_by_element_id(app, "FontComboHover::combo");
   if (combo.size() != 1) return fail("font hover fixture combobox is missing");
+  const auto verify_entrance = [&]() -> int {
+    slint::private_api::testing::mock_elapsed_time(1);
+    slint::private_api::testing::mock_elapsed_time(1);
+    const auto popup = slint::testing::ElementHandle::find_by_element_id(app, "SoftComboBox::popup-container");
+    if (popup.size() != 1 || popup[0].size().height >= 10.0f)
+      return fail("font popup skipped its initial collapsed frame");
+    slint::private_api::testing::mock_elapsed_time(65);
+    const float middle = popup[0].size().height;
+    if (middle <= 1.0f || middle >= 367.5f || app->get_scrollbar_visible())
+      return fail("font popup did not open through a partial frame with a hidden scrollbar");
+    slint::private_api::testing::mock_elapsed_time(240);
+    if (std::fabs(popup[0].size().height - 368.0f) > 0.5f)
+      return fail("font popup did not complete its opening animation");
+    return 0;
+  };
   combo[0].invoke_accessible_default_action();
-  if (!app->get_popup_open()) return fail("long font popup did not open");
-  settle_combo_popup(app);
+  if (!app->get_popup_open() || app->get_scrollbar_visible())
+    return fail("long font popup did not open with its scrollbar hidden");
+  if (const int result = verify_entrance()) return result;
+  if (app->get_scrollbar_visible()) return fail("opening the font popup showed its scrollbar");
   const float initial_scroll = app->get_scroll_y();
   if (initial_scroll >= -1.0f) return fail("long font list did not initially scroll to selected item");
   // Enter the list, traverse rows, then return to the selected font repeatedly.
@@ -1460,21 +1478,54 @@ int verify_font_hover_stability() {
     return fail("font hover test did not traverse the selected font and multiple rows");
   const float popup_x = position.x + 60.0f;
   const float popup_y = position.y + 40.0f + 8.0f + 4.0f + 18.0f;
+  const auto move_to_row = [&](int row) {
+    app->window().dispatch_pointer_move_event(slint::LogicalPosition({popup_x, popup_y + row * 36.0f}));
+    slint::private_api::testing::mock_elapsed_time(1);
+  };
+  move_to_row(1);
+  const auto highlight = slint::testing::ElementHandle::find_by_element_id(app, "SoftComboBox::combo-option-highlight");
+  if (highlight.size() != 1) return fail("font popup does not have a single moving highlight");
+  (void)highlight[0].absolute_position();
+  slint::private_api::testing::mock_elapsed_time(220);
+  const float first_y = highlight[0].absolute_position().y;
+  move_to_row(2);
+  (void)highlight[0].absolute_position();
+  slint::private_api::testing::mock_elapsed_time(45);
+  const float middle_y = highlight[0].absolute_position().y;
+  slint::private_api::testing::mock_elapsed_time(220);
+  const float last_y = highlight[0].absolute_position().y;
+  if (middle_y <= first_y + 0.5f || middle_y >= last_y - 0.5f || std::fabs(last_y - first_y - 36.0f) > 0.5f)
+    return fail("font popup highlight did not slide from one option to the next");
+
   app->window().dispatch_pointer_scroll_event(slint::LogicalPosition({popup_x, popup_y}), 0.0f, 36.0f);
-  // Flickable 的滚轮平滑滚动依赖动画时钟，读取结果前完成这一帧的动画。
+  slint::private_api::testing::mock_elapsed_time(45);
+  const float middle_scroll = app->get_scroll_y();
   slint::private_api::testing::mock_elapsed_time(300);
+  if (middle_scroll <= initial_scroll || middle_scroll >= app->get_scroll_y() || !app->get_scrollbar_visible())
+    return fail("font wheel scrolling did not interpolate or show its scrollbar");
   if (app->get_scroll_y() <= initial_scroll + 1.0f || app->get_selected_index() != 8)
     return fail(awj::compat::format("font popup mouse wheel did not scroll independently of selection: before={} after={} selected={}",
         initial_scroll, float(app->get_scroll_y()), app->get_selected_index()));
+  slint::private_api::testing::mock_elapsed_time(2100);
+  if (!app->get_scrollbar_visible()) return fail("font scrollbar hid before three seconds");
+  const slint::LogicalPosition scrollbar{{position.x + combo[0].size().width - 5.0f, popup_y + 54.0f}};
+  app->window().dispatch_pointer_move_event(scrollbar);
+  slint::private_api::testing::mock_elapsed_time(800);
+  if (!app->get_scrollbar_visible()) return fail("font scrollbar hid while the pointer was over it");
+  app->window().dispatch_pointer_move_event(slint::LogicalPosition({popup_x, popup_y}));
+  slint::private_api::testing::mock_elapsed_time(1);
+  if (app->get_scrollbar_visible()) return fail("expired font scrollbar remained visible after the pointer left");
   const auto key = [&](std::u8string_view value) {
     const slint::SharedString text{value};
     app->window().dispatch_key_press_event(text);
     app->window().dispatch_key_release_event(text);
   };
   key(slint::platform::key_codes::Home);
+  slint::private_api::testing::mock_elapsed_time(400);
   if (std::fabs(app->get_scroll_y()) > 0.5f || app->get_hovered_index() != 0)
     return fail("font Home did not scroll highlighted option into view");
   key(slint::platform::key_codes::End);
+  slint::private_api::testing::mock_elapsed_time(400);
   if (app->get_hovered_index() != 24 || app->get_scroll_y() >= -500.0f)
     return fail("font End did not scroll to the last option");
   key(slint::platform::key_codes::Return);
@@ -1487,9 +1538,39 @@ int verify_font_hover_stability() {
   app->window().dispatch_pointer_release_event(slint::LogicalPosition({popup_x, popup_y}), slint::PointerEventButton::Left);
   if (app->get_selected_index() != 15 || app->get_popup_open())
     return fail("font popup click did not select the first visible row");
+  for (const bool outside : {false, true}) {
+    combo[0].invoke_accessible_default_action();
+    if (const int result = verify_entrance()) return result;
+    const auto popup = slint::testing::ElementHandle::find_by_element_id(app, "SoftComboBox::popup-container");
+    if (popup.size() != 1) return fail("font popup did not reopen for dismissal");
+    const float open_height = popup[0].size().height;
+    if (outside) {
+      const slint::LogicalPosition point{{400, 20}};
+      app->window().dispatch_pointer_press_event(point, slint::PointerEventButton::Left);
+      app->window().dispatch_pointer_release_event(point, slint::PointerEventButton::Left);
+    } else {
+      key(slint::platform::key_codes::Escape);
+    }
+    slint::private_api::testing::mock_elapsed_time(1);
+    (void)popup[0].size();
+    slint::private_api::testing::mock_elapsed_time(60);
+    const float closing_height = popup[0].size().height;
+    if (app->get_popup_open() || closing_height <= 0 || closing_height >= open_height - 1)
+      return fail(outside ? "outside click did not animate the font popup closed" : "Escape did not animate the font popup closed");
+    slint::private_api::testing::mock_elapsed_time(260);
+    slint::private_api::testing::mock_elapsed_time(1);
+    if (slint::cbindgen_private::slint_testing_active_popup_count(&app->window().window_handle()) != 0)
+      return fail("font popup was retained after its exit animation");
+  }
   combo[0].invoke_accessible_default_action();
+  if (const int result = verify_entrance()) return result;
   key(slint::platform::key_codes::Escape);
-  return app->get_popup_open() ? fail("font Escape did not close popup") : 0;
+  slint::private_api::testing::mock_elapsed_time(60);
+  combo[0].invoke_accessible_default_action();
+  if (const int result = verify_entrance()) return result;
+  if (!app->get_popup_open() || slint::cbindgen_private::slint_testing_active_popup_count(&app->window().window_handle()) != 1)
+    return fail("reopening during the font popup exit lost the active popup");
+  return 0;
 }
 
 int verify_manual_update(const slint::ComponentHandle<AwjStudio>& app) {
@@ -1765,6 +1846,13 @@ int verify_queue_pointer_dispatch(const slint::ComponentHandle<AwjStudio>& app) 
 // Exercise pointer capture while each handle moves with its column edge.
 int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
   using Role = slint::language::AccessibleRole;
+  const auto finish_page_entrance = [&] {
+    slint::private_api::testing::mock_elapsed_time(1);
+    slint::private_api::testing::mock_elapsed_time(20);
+    for (const auto& page : slint::testing::ElementHandle::find_by_element_id(app, "AwjStudio::page-content"))
+      (void)page.absolute_position();
+    slint::private_api::testing::mock_elapsed_time(270);
+  };
   app->set_selected_page(1);
   app->set_queue_failed_only(false);
   awj::ui::bind_queue_model(*app, task_rows());
@@ -1778,6 +1866,7 @@ int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
   app->set_queue_log_width(220.0f);
   app->window().set_size(slint::LogicalSize({1500.0f, 827.0f}));
   slint::select_bundled_translation("");
+  finish_page_entrance();
 
   const std::array<std::string_view, 7> titles{
       "#", "文件名", "目录", "源文件大小", "输出大小", "状态", "输出或日志"};
@@ -1873,8 +1962,13 @@ int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
   const auto before_scroll_x = filename_header->absolute_position().x;
   const auto header_y = headers[0].absolute_position().y;
   app->window().dispatch_pointer_scroll_event(scrollbar_point, -360, 0);
+  slint::private_api::testing::mock_elapsed_time(45);
+  const float during_scroll_x = filename_header->absolute_position().x;
   slint::private_api::testing::mock_elapsed_time(300);
-  if (filename_header->absolute_position().x >= before_scroll_x - 10 || !aligned() ||
+  const float after_scroll_x = filename_header->absolute_position().x;
+  if (during_scroll_x >= before_scroll_x - 0.5f || during_scroll_x <= after_scroll_x + 0.5f)
+    return fail("鼠标在滚动条上转动滚轮时，队列没有平滑滚动");
+  if (after_scroll_x >= before_scroll_x - 10 || !aligned() ||
       std::fabs(headers[0].absolute_position().y - header_y) > 0.5f || widths() != fixed_widths)
     return fail("横向滚动条没有同步移动表头/正文，或改变了列宽");
 
@@ -1895,6 +1989,7 @@ int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
   if (!slint::testing::ElementHandle::find_by_element_id(app, "QueuePage::queue-header").empty())
     return fail("切换页面没有真正移除队列组件");
   app->set_selected_page(1);
+  finish_page_entrance();
   if (app->get_queue_dir_visible() || widths() != resized_widths) return fail("切换页面丢失列宽或显隐状态");
   const auto restored_filename = find_one(app, "文件名", Role::Text);
   const auto restored_source = find_one(app, "源文件大小", Role::Text);
@@ -1978,7 +2073,7 @@ int verify_queue_separator_snapshots(const std::filesystem::path& directory, flo
   std::ofstream metrics{directory / "pixels.tsv"};
   metrics << "theme\tseparator\tscale\tx\ty\tlogical_x\tlogical_width\tline_r\tline_g\tline_b\tbg_r\tbg_g\tbg_b\n";
   if (!metrics) return fail("无法创建分隔线像素记录");
-  bool saw_opengl = false;
+  bool saw_wgpu = false;
   auto app = AwjStudio::create();
   app->set_current_version(AWJ_UI_VERSION);
   app->set_selected_page(1);
@@ -1991,8 +2086,8 @@ int verify_queue_separator_snapshots(const std::filesystem::path& directory, flo
   const slint::PhysicalSize size{{static_cast<std::uint32_t>(std::lround(1171 * scale)),
                                   static_cast<std::uint32_t>(std::lround(800 * scale))}};
   if (app->window().set_rendering_notifier([&](slint::RenderingState, slint::GraphicsAPI api) {
-        saw_opengl = saw_opengl || api == slint::GraphicsAPI::NativeOpenGL;
-      })) return fail("分隔线像素回归需要原生 OpenGL 渲染器");
+        saw_wgpu = saw_wgpu || api == slint::GraphicsAPI::Inaccessible;
+      })) return fail("分隔线像素回归需要原生 Skia 渲染器");
   std::optional<std::string> error;
   int theme = 1, captures = 0, frame_attempts = 0;
   std::size_t checked_separators = 0;
@@ -2014,7 +2109,7 @@ int verify_queue_separator_snapshots(const std::filesystem::path& directory, flo
       const auto snapshot = app->window().take_snapshot();
       const auto window_size = app->window().size();
       if (!snapshot || snapshot->width() != size.width || snapshot->height() != size.height ||
-          window_size.width != size.width || window_size.height != size.height || !saw_opengl) {
+          window_size.width != size.width || window_size.height != size.height || !saw_wgpu) {
         if (++frame_attempts < 80) return;
         finish("分隔线像素回归未获取请求尺寸的原生 GPU 帧");
         return;
@@ -2089,9 +2184,9 @@ int verify_queue_separator_snapshots(const std::filesystem::path& directory, flo
   timeout.stop();
   metrics.flush();
   if (error) return fail(*error);
-  if (captures != 2 || checked_separators != 14 || !saw_opengl || !metrics)
+  if (captures != 2 || checked_separators != 14 || !saw_wgpu || !metrics)
     return fail("分隔线像素回归未覆盖全部主题和列");
-  std::printf("queue-separators scale=%.2f themes=%d separators=%zu physical_width=1 api=NativeOpenGL result=passed\n",
+  std::printf("queue-separators scale=%.2f themes=%d separators=%zu physical_width=1 api=Skia/wgpu result=passed\n",
               double(scale), captures, checked_separators);
   return 0;
 }
@@ -2101,7 +2196,7 @@ int verify_menu_rendering_snapshots(const std::filesystem::path& directory, floa
   if (scale != 1 && scale != 1.25f && scale != 1.5f && scale != 2)
     return fail("菜单截图缩放必须为 1、1.25、1.5 或 2");
   if (!std::filesystem::create_directory(directory)) return fail("菜单截图目录必须为新目录");
-  bool saw_opengl = false;
+  bool saw_wgpu = false;
   auto app = AwjStudio::create();
   app->set_current_version(AWJ_UI_VERSION);
   app->set_selected_page(1);
@@ -2111,6 +2206,7 @@ int verify_menu_rendering_snapshots(const std::filesystem::path& directory, floa
   app->window().window_handle().set_const_scale_factor(scale);
   const slint::PhysicalSize size{{static_cast<std::uint32_t>(std::lround(1171 * scale)),
                                   static_cast<std::uint32_t>(std::lround(800 * scale))}};
+  app->window().set_size(size);
   struct MenuCase { int theme; int column; bool checked; };
   std::vector<MenuCase> cases;
   for (const int theme : {1, 2}) {
@@ -2122,12 +2218,12 @@ int verify_menu_rendering_snapshots(const std::filesystem::path& directory, floa
   }
   constexpr float menu_x = 300, menu_y = 200;
   if (app->window().set_rendering_notifier([&](slint::RenderingState, slint::GraphicsAPI api) {
-        saw_opengl = saw_opengl || api == slint::GraphicsAPI::NativeOpenGL;
-      })) return fail("菜单像素回归需要原生 OpenGL 渲染器");
+        saw_wgpu = saw_wgpu || api == slint::GraphicsAPI::Inaccessible;
+      })) return fail("菜单像素回归需要原生 Skia 渲染器");
   std::optional<std::string> error;
   std::size_t case_index = 0;
   int captures = 0, frame_attempts = 0;
-  bool size_requested = false, case_open = false, case_keyboard_sent = false;
+  bool case_open = false, case_keyboard_sent = false;
   auto changed_at = std::chrono::steady_clock::now();
   const auto finish = [&](std::string message) {
     if (!message.empty()) error = std::move(message);
@@ -2137,17 +2233,17 @@ int verify_menu_rendering_snapshots(const std::filesystem::path& directory, floa
   slint::Timer frames;
   frames.start(slint::TimerMode::Repeated, std::chrono::milliseconds{50}, [&] {
     try {
-      if (!size_requested) {
-        app->window().set_size(size);
-        size_requested = true;
-        return;
-      }
       const auto snapshot = app->window().take_snapshot();
       const auto window_size = app->window().size();
-      if (!snapshot || snapshot->width() != size.width || snapshot->height() != size.height ||
-          window_size.width != size.width || window_size.height != size.height || !saw_opengl) {
+      // A native window can be clamped by the desktop. The complete menu sample region must still fit.
+      const bool menu_fits = window_size.width > (menu_x + 212) * scale &&
+                             window_size.height > (menu_y + 251) * scale;
+      if (!snapshot || snapshot->width() != window_size.width || snapshot->height() != window_size.height ||
+          !menu_fits || !saw_wgpu) {
         if (++frame_attempts < 80) return;
-        finish("菜单像素回归未获取请求尺寸的原生 GPU 帧");
+        finish(awj::compat::format("菜单像素回归未获取请求尺寸的原生 GPU 帧：requested={}x{} window={}x{} snapshot={}x{} wgpu={}",
+            size.width, size.height, window_size.width, window_size.height,
+            snapshot ? snapshot->width() : 0, snapshot ? snapshot->height() : 0, saw_wgpu));
         return;
       }
       frame_attempts = 0;
@@ -2212,6 +2308,21 @@ int verify_menu_rendering_snapshots(const std::filesystem::path& directory, floa
           return;
         }
       }
+      if (current.column == -1) {
+        const auto highlight = current.theme == 2 ? std::array{36, 50, 72} : std::array{231, 241, 255};
+        if (!pixel_matches(205, 25, panel) ||
+            !pixel_matches(205, 65, case_keyboard_sent ? highlight : panel) ||
+            !pixel_matches(207, 65, case_keyboard_sent ? highlight : panel)) {
+          failed_frame("文件右键菜单初始选中或悬停底色错误");
+          return;
+        }
+        if (!case_keyboard_sent) {
+          app->window().dispatch_pointer_move_event(slint::LogicalPosition{{menu_x + 100, menu_y + 65}});
+          case_keyboard_sent = true;
+          changed_at = std::chrono::steady_clock::now();
+          return;
+        }
+      }
       if (current.column == -1 || (current.column == 0 && current.checked) ||
           (current.column == 4 && !current.checked)) {
         const auto name = current.column == -1 ? awj::compat::format("tasks-theme{}.ppm", current.theme)
@@ -2237,8 +2348,8 @@ int verify_menu_rendering_snapshots(const std::filesystem::path& directory, floa
   frames.stop();
   timeout.stop();
   if (error) return fail(*error);
-  if (case_index != cases.size() || captures != 6 || !saw_opengl) return fail("菜单像素回归未覆盖全部状态");
-  std::printf("menu-rendering scale=%.2f cases=%zu snapshots=%d api=NativeOpenGL result=passed\n",
+  if (case_index != cases.size() || captures != 6 || !saw_wgpu) return fail("菜单像素回归未覆盖全部状态");
+  std::printf("menu-rendering scale=%.2f cases=%zu snapshots=%d api=Skia/wgpu result=passed\n",
               double(scale), case_index, captures);
   return 0;
 }
@@ -2533,6 +2644,8 @@ int run_scale(const slint::ComponentHandle<AwjStudio>& app,
   }
   font->invoke_accessible_default_action();
   send_key(app, slint::platform::key_codes::Escape);
+  slint::private_api::testing::mock_elapsed_time(1);
+  slint::private_api::testing::mock_elapsed_time(230);
   if (slint::cbindgen_private::slint_testing_active_popup_count(
           &app->window().window_handle()) != 0) {
     return fail("font Escape did not close the popup");
@@ -2630,12 +2743,16 @@ int run_scale(const slint::ComponentHandle<AwjStudio>& app,
   app->set_selected_page(1);
   app->window().set_size(slint::LogicalSize({1220.0f, 827.0f}));
   app->set_selected_queue_index(-1);
-  slint::private_api::testing::mock_elapsed_time(250);
+  slint::private_api::testing::mock_elapsed_time(1);
+  slint::private_api::testing::mock_elapsed_time(20);
   const auto table = slint::testing::ElementHandle::find_by_element_id(app, "QueuePage::queue-table");
   const auto header = slint::testing::ElementHandle::find_by_element_id(app, "QueuePage::queue-header");
   const auto viewport = slint::testing::ElementHandle::find_by_element_id(app, "QueuePage::queue-viewport");
   if (table.size() != 1 || header.size() != 1 || viewport.size() != 1)
     return fail("queue geometry elements are missing");
+  // Realize the first frame, then let the page entrance settle before measuring the list.
+  (void)viewport[0].absolute_position();
+  slint::private_api::testing::mock_elapsed_time(270);
   const auto table_position = table[0].absolute_position();
   const auto table_size = table[0].size();
   const auto regions = app->get_drop_regions();
@@ -2720,6 +2837,8 @@ int run_scale(const slint::ComponentHandle<AwjStudio>& app,
     for (const float width : {747.0f, 1171.0f, 1800.0f}) {
       if (const int result = verify_template_token_layout(app, width, language == 1);
           result != 0) return result;
+      // Stage text in the scroll view must be visible to the accessibility query.
+      app->window().set_size(slint::LogicalSize({width, 720.0f}));
       if (const int result = verify_queue_stage_detail(app, width, language == 1);
           result != 0) return result;
       const auto selector = find_one(app, language ? "Queue preset" : "队列预设",
@@ -2734,6 +2853,9 @@ int run_scale(const slint::ComponentHandle<AwjStudio>& app,
   slint::select_bundled_translation("");
   app->set_language_index(0);
   app->window().set_size(slint::LogicalSize({820.0f, 560.0f}));
+  slint::private_api::testing::mock_elapsed_time(16);
+  (void)viewport[0].absolute_position();
+  slint::private_api::testing::mock_elapsed_time(250);
   if (!find_one(app, "输入路径",
                 slint::language::AccessibleRole::TextInput) ||
       !find_one(app, "输出目录",
@@ -2747,8 +2869,8 @@ int run_scale(const slint::ComponentHandle<AwjStudio>& app,
   }
   if (queue_list->size().height < 34.0f) {
     return fail(awj::compat::format(
-        "queue list has less than one visible row at minimum size: {:.1f}px",
-        queue_list->size().height));
+        "queue list has less than one visible row at minimum size: {:.1f}px (table {:.1f}px, viewport {:.1f}px)",
+        queue_list->size().height, table[0].size().height, viewport[0].size().height));
   }
   app->set_queue_failed_only(true);
   if (app->get_failed_task_rows()->row_count() != 1 ||
@@ -2897,7 +3019,76 @@ int run_scale(const slint::ComponentHandle<AwjStudio>& app,
   return verify_queue_column_resize(app);
 }
 
-// 只验证本次菜单动效，使用生产组件和模拟时钟，不触发其它页面或编码测试。
+int verify_highlight_travel(const slint::ComponentHandle<AwjStudio>& app, std::string_view id,
+                            slint::LogicalPosition from, slint::LogicalPosition to) {
+  app->window().dispatch_pointer_move_event(from);
+  slint::private_api::testing::mock_elapsed_time(1);
+  auto highlights = slint::testing::ElementHandle::find_by_element_id(app, id);
+  if (highlights.size() != 1) return fail(awj::compat::format("高光控件数量错误 {}", id));
+  (void)highlights[0].absolute_position();
+  slint::private_api::testing::mock_elapsed_time(180);
+  const float start = highlights[0].absolute_position().y;
+  app->window().dispatch_pointer_move_event(to);
+  slint::private_api::testing::mock_elapsed_time(1);
+  (void)highlights[0].absolute_position();
+  slint::private_api::testing::mock_elapsed_time(45);
+  const float middle = highlights[0].absolute_position().y;
+  slint::private_api::testing::mock_elapsed_time(180);
+  const float end = highlights[0].absolute_position().y;
+  if (std::fabs(end - start - (to.y - from.y)) > 1.0f ||
+      middle <= std::min(start, end) + 0.5f || middle >= std::max(start, end) - 0.5f)
+    return fail(awj::compat::format("高光缺少连续移动 {} [{:.1f}, {:.1f}, {:.1f}]", id, start, middle, end));
+  return 0;
+}
+
+int verify_page_entrance(const slint::ComponentHandle<AwjStudio>& app) {
+  using Element = slint::testing::ElementHandle;
+  const auto viewport = Element::find_by_element_id(app, "AwjStudio::content-viewport");
+  const auto content = Element::find_by_element_id(app, "AwjStudio::page-content");
+  if (viewport.size() != 1 || content.size() != 1) return fail("未找到侧栏页面视口");
+  const auto offset = [&] {
+    return content[0].absolute_position().y - viewport[0].absolute_position().y;
+  };
+  const auto verify_direction = [&](float sign) -> bool {
+    if (std::abs(offset() - sign * 24) > 0.5f) return false;
+    slint::private_api::testing::mock_elapsed_time(16);
+    (void)offset();
+    slint::private_api::testing::mock_elapsed_time(70);
+    const float middle = offset() * sign;
+    slint::private_api::testing::mock_elapsed_time(260);
+    return middle > 0.5f && middle < 23.5f && std::abs(offset()) < 0.5f;
+  };
+  if (!verify_direction(-1)) return fail("首次打开时页面未从上往下滑入");
+  app->set_selected_page(2);
+  slint::private_api::testing::mock_elapsed_time(1);
+  if (!verify_direction(1)) return fail("切向下方的侧栏项时页面未从下往上滑入");
+  app->set_selected_page(1);
+  slint::private_api::testing::mock_elapsed_time(1);
+  if (!verify_direction(-1)) return fail("切向上方的侧栏项时页面未从上往下滑入");
+
+  const auto marker = Element::find_by_element_id(app, "AwjStudio::nav-selection-highlight");
+  const auto params = Element::find_by_element_id(app, "AwjStudio::params-nav");
+  if (marker.size() != 1 || params.size() != 1) return fail("侧栏选中高光缺失");
+  const auto original_y = marker[0].absolute_position().y;
+  const auto params_position = params[0].absolute_position();
+  app->window().dispatch_pointer_move_event(slint::LogicalPosition({params_position.x + 24, params_position.y + 20}));
+  slint::private_api::testing::mock_elapsed_time(220);
+  if (app->get_selected_page() != 1 || std::fabs(marker[0].absolute_position().y - original_y) > 0.5f)
+    return fail("鼠标悬停移动了侧栏选中高光");
+  app->set_selected_page(0);
+  slint::private_api::testing::mock_elapsed_time(1);
+  (void)marker[0].absolute_position();
+  slint::private_api::testing::mock_elapsed_time(220);
+  if (std::fabs(marker[0].absolute_position().y - params_position.y) > 0.5f)
+    return fail("侧栏高光未随当前页面移动");
+
+  app->set_selected_page(1);
+  slint::private_api::testing::mock_elapsed_time(1);
+  if (!verify_direction(-1)) return fail("侧栏动效测试未恢复到编码队列");
+  return 0;
+}
+
+// 使用生产组件和模拟时钟验证菜单动效。
 int verify_queue_menu_animation(const slint::ComponentHandle<AwjStudio>& app,
                                 bool english) {
   using Role = slint::language::AccessibleRole;
@@ -2909,6 +3100,14 @@ int verify_queue_menu_animation(const slint::ComponentHandle<AwjStudio>& app,
   const auto active_popups = [&] {
     return slint::cbindgen_private::slint_testing_active_popup_count(&app->window().window_handle());
   };
+  const auto list = slint::testing::ElementHandle::find_by_element_id(app, "QueuePage::queue-list");
+  if (list.size() != 1) return fail("队列平滑高光测试找不到列表");
+  const auto list_position = list[0].absolute_position();
+  if (const int result = verify_highlight_travel(app, "QueuePage::queue-hover-highlight",
+          slint::LogicalPosition({list_position.x + 40, list_position.y + 17}),
+          slint::LogicalPosition({list_position.x + 40, list_position.y + 51})))
+    return result;
+
   const auto verify_open = [&](bool columns, float x, float y) -> int {
     if (columns) app->invoke_open_queue_column_menu(x, y);
     else app->invoke_open_queue_menu(0, x, y);
@@ -2963,10 +3162,29 @@ int verify_queue_menu_animation(const slint::ComponentHandle<AwjStudio>& app,
   slint::private_api::testing::mock_elapsed_time(300);
   if (active_popups() != 0) return fail("开场计时器在关闭后重新打开菜单");
   if (const int result = verify_open(true, 300, 200)) return result;
+  if (const int result = verify_highlight_travel(app, "AwjStudio::column-menu-highlight",
+          slint::LogicalPosition({330, 250}), slint::LogicalPosition({330, 284})))
+    return result;
   const slint::LogicalPosition outside{{30, 200}};
   app->window().dispatch_pointer_press_event(outside, slint::PointerEventButton::Left);
   app->window().dispatch_pointer_release_event(outside, slint::PointerEventButton::Left);
   if (active_popups() != 0) return fail("列菜单不响应外部点击关闭");
+  std::string action;
+  app->on_queue_menu_action([&](int, const slint::SharedString& name) {
+    action = std::string{std::string_view{name}};
+  });
+  if (const int result = verify_open(false, 40, 35)) return result;
+  send_key(app, slint::platform::key_codes::Return);
+  if (!action.empty()) return fail("文件右键菜单打开后立即按 Enter 执行了操作");
+  if (const int result = verify_highlight_travel(app, "AwjStudio::queue-menu-highlight",
+          slint::LogicalPosition({70, 62}), slint::LogicalPosition({70, 102})))
+    return result;
+  send_key(app, slint::platform::key_codes::DownArrow);
+  send_key(app, slint::platform::key_codes::Return);
+  if (action != "open-folder") return fail("文件右键菜单无法用方向键选择第一项");
+  slint::private_api::testing::mock_elapsed_time(1);
+  slint::private_api::testing::mock_elapsed_time(200);
+  if (active_popups() != 0) return fail("文件右键菜单执行后未关闭");
   if (app->get_selected_queue_index() != -1) return fail("打开菜单修改了队列详情选择");
   std::printf("queue-menu-animation language=%s result=passed\n", english ? "en" : "zh");
   return 0;
@@ -3055,6 +3273,7 @@ int main(int argc, char** argv) {
           app->set_language_index(english ? 1 : 0);
           app->window().window_handle().set_const_scale_factor(scale);
           app->show();
+          if (const int result = verify_page_entrance(app)) return result;
           if (const int result = verify_queue_menu_animation(app, english)) return result;
           app->hide();
           std::printf("queue-menu-animation scale=%.2f theme=%d result=passed\n", double(scale), theme);
@@ -3093,13 +3312,13 @@ int main(int argc, char** argv) {
        std::string_view{argv[1]} == "--dpi-window" ||
        std::string_view{argv[1]} == "--dpi-physical-window")) {
     const bool dpi_fixture = std::string_view{argv[1]} != "--resize-window";
-    bool saw_opengl = false;
+    bool saw_wgpu = false;
     [[maybe_unused]] bool notifier_supported = false;
     auto app = AwjStudio::create();
     if (dpi_fixture) {
       notifier_supported = !app->window().set_rendering_notifier(
           [&](slint::RenderingState, slint::GraphicsAPI api) {
-            saw_opengl = saw_opengl || api == slint::GraphicsAPI::NativeOpenGL;
+            saw_wgpu = saw_wgpu || api == slint::GraphicsAPI::Inaccessible;
           });
       if (std::string_view{argv[1]} == "--dpi-physical-window")
         app->window().set_size(slint::PhysicalSize{{1500, 960}});
@@ -3144,7 +3363,7 @@ int main(int argc, char** argv) {
         std::printf("dpi-frame,%llu,%.6f,%u,%u,%u,%ld,%ld,%d,%d,%s\n",
                     static_cast<unsigned long long>(GetTickCount64()), scale, dpi,
                     size.width, size.height, client.right - client.left,
-                    client.bottom - client.top, saw_opengl, notifier_supported,
+                    client.bottom - client.top, saw_wgpu, notifier_supported,
                     consistent ? "consistent" : "pending");
         std::fflush(stdout);
         if (!consistent) {

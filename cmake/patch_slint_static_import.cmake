@@ -1,4 +1,4 @@
-# Slint 1.18.1 / 372cf0ee5577c3dfec309a45e7b778ba4e81b734 only.
+# Slint 1.19.1 / 5d235f5fbf237c74d18c1c6af4dd1821fe46acd0 only.
 # Optional AWJ_WINIT_SOURCE_DIR selects an already-patched, project-owned winit
 # 0.30.13. Omit it for the existing Slint-only contract; never run cargo update.
 if(NOT DEFINED SOURCE_DIR OR SOURCE_DIR STREQUAL "")
@@ -7,15 +7,21 @@ endif()
 file(REAL_PATH "${SOURCE_DIR}" SOURCE_DIR)
 set(_awj_files api/cpp/Cargo.toml api/cpp/include/private/slint_config.h internal/core/window.rs
     internal/backends/winit/winitwindowadapter.rs internal/backends/winit/event_loop.rs
-    api/cpp/include/private/slint_models.h internal/renderers/femtovg/itemrenderer.rs)
+    api/cpp/include/private/slint_models.h internal/renderers/femtovg/itemrenderer.rs
+    internal/backends/winit/frame_throttle.rs internal/common/enums.rs
+    internal/compiler/widgets/fluent/scrollview.slint internal/renderers/skia/wgpu_30_surface.rs)
 set(_awj_hashes
-    1fd9d8b2dd96e134e196f0c104e08d1d26bf06ce2dd615ae29d88797e2179911
+    d3f4f27d73510611377c14a48a55a55b4180c9f5a95d83ec5bfbcfcdcac79589
     db1b1ef7ba9ddc870883772adb0f5ae9cffa2a8e14318a8de51f243ae18c1019
-    6055b5e819a8e087a70b2310387033bb82ea49501b6b2c4f35d47da97658bea2
-    29357860c3bc564c01f5b89ca0900e2cb091fd7590d8ba675cbee38f0178d61c
-    07d94cfca3b5174082ff033a3f376a1b9f93ba2a6f8c8b5f628af55ad6c4bf79
-    dbca9ee4a78953eddd37f3098691762f75b6912280c299efeabe47ab7f04a985
-    30ee92fa6c8ce12c21fb7135f3696677131bb252d9ba34b7a5e0079687e3d82b)
+    9504c41d2602bf65a28ff2e4981140f550255e3817dc0706b4f0ca91bec3e09d
+    8b8d28f8136d6be5e2e9a76ef205c0202587cb5239f3cbde2212936ab52a605b
+    1572e2d7d8905a325710caa7b750120565d89460f1e0b68485e006876a98689a
+    9f51fa1a0cd6d81ff4eaf4169df60aa42fdc8480595c7166ee5271a1ce596b2f
+    54d0f013c5d3ee78f0a4450f433234bf249ffdce90ad66f4dbfad3e5aa92556e
+    11f4fab3b40a815756703c79d8aa71631fd39dcee936c0dec53d46f6b8199138
+    71653cca7cff320be1a45fed5d7084fdaf2a2f70a4b0c176dcb81ece90103bab
+    889bee7c9515b543a4f53b4f8d029858af679130caab3193b66e197bbdcbe44c
+    d8ac05716df5daab7c07445a578be52f43dd717e3a3760599f3d8d73047ffdd3)
 foreach(_awj_file IN LISTS _awj_files)
     file(READ "${SOURCE_DIR}/${_awj_file}" _awj_text)
     string(REPLACE "\r\n" "\n" _awj_text "${_awj_text}")
@@ -43,12 +49,266 @@ function(awj_slint_replace relative before after)
     string(LENGTH "${anchor}" anchor_length)
     math(EXPR removed "${length} - ${stripped_length}")
     if(position EQUAL -1 OR NOT removed EQUAL anchor_length)
-        message(FATAL_ERROR "Slint 1.18.1 patch anchor missing or duplicated in ${relative}")
+        message(FATAL_ERROR "Slint 1.19.1 patch anchor missing or duplicated in ${relative}")
     endif()
     string(REPLACE "${anchor}" "${after}" content "${content}")
     set("_awj_work_${relative}" "${content}" PARENT_SCOPE)
 endfunction()
 
+set(frame_throttle internal/backends/winit/frame_throttle.rs)
+awj_slint_replace(${frame_throttle}
+    "use std::rc::{Rc, Weak};"
+    "use std::cell::{Cell, RefCell};\nuse std::collections::BTreeMap;\nuse std::rc::{Rc, Weak};\nuse std::time::{Duration, Instant};\nuse winit::monitor::MonitorHandle;")
+
+awj_slint_replace(${frame_throttle}
+    "pub trait FrameThrottle {\n    fn request_throttled_redraw(&self, winit_window: &winit::window::Window);\n}"
+    "pub trait FrameThrottle {\n    fn request_throttled_redraw(&self, winit_window: &winit::window::Window);\n    fn window_monitor_may_have_changed(&self, _window: &winit::window::Window) {}\n}")
+awj_slint_replace(${frame_throttle}
+    "    timer: Rc<Timer>,\n}"
+    "    timer: Rc<Timer>,\n    clock: Rc<Cell<FrameClock>>,\n}")
+awj_slint_replace(${frame_throttle}
+    "        Box::new(Self { window_adapter, timer: Rc::new(Timer::default()) })"
+    "        Box::new(Self {\n            window_adapter,\n            timer: Rc::new(Timer::default()),\n            clock: Rc::new(Cell::new(FrameClock::new(60_000))),\n        })")
+awj_slint_replace(${frame_throttle} [=[impl FrameThrottle for TimerBasedFrameThrottle {
+    fn request_throttled_redraw(&self, winit_window: &winit::window::Window) {
+        if self.timer.running() {
+            return;
+        }
+        winit_window.request_redraw();
+        let refresh_interval_millihertz = winit_window
+            .current_monitor()
+            .and_then(|monitor| monitor.refresh_rate_millihertz())
+            .filter(|&millihertz| millihertz != 0)
+            .unwrap_or(60000) as u64;
+        let window_adapter = self.window_adapter.clone();
+        let timer = Rc::downgrade(&self.timer);
+        let interval =
+            std::time::Duration::from_millis((1000 * 1000) / refresh_interval_millihertz);
+        self.timer.start(TimerMode::Repeated, interval, move || {
+            let Some(adapter) = window_adapter.upgrade() else { return };
+            if adapter.pending_redraw()
+                && adapter.visibility() != WindowVisibility::Hidden
+                && !adapter.is_minimized_on_screen()
+                && let Some(winit_window) = adapter.winit_window()
+            {
+                winit_window.request_redraw();
+            } else {
+                // Showing a hidden window draws it.
+                // Windows sends no WM_PAINT to a minimized window, and repaints it on restore.
+                adapter.cancel_pending_redraw();
+                if let Some(timer) = timer.upgrade() {
+                    timer.stop();
+                }
+            }
+        });
+    }
+}]=] [=[#[derive(Clone, Copy)]
+struct FrameClock {
+    epoch: Instant,
+    period_ns: u64,
+    display_generation: u64,
+}
+
+thread_local! {
+    static DISPLAY_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static MONITOR_CLOCKS: RefCell<BTreeMap<MonitorHandle, FrameClock>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn display_configuration_changed() {
+    DISPLAY_GENERATION.with(|generation| generation.set(generation.get().wrapping_add(1)));
+    MONITOR_CLOCKS.with(|clocks| clocks.borrow_mut().clear());
+}
+
+impl FrameClock {
+    fn new(millihertz: u32) -> Self {
+        Self {
+            epoch: Instant::now(),
+            period_ns: 1_000_000_000_000 / u64::from(millihertz),
+            display_generation: DISPLAY_GENERATION.with(Cell::get),
+        }
+    }
+
+    fn for_window(window: &winit::window::Window) -> Self {
+        let Some(monitor) = window.current_monitor() else { return Self::new(60_000) };
+        if let Some(clock) = MONITOR_CLOCKS.with(|clocks| clocks.borrow().get(&monitor).copied()) {
+            return clock;
+        }
+        // A temporary failure to query the mode must not pin this display to 60 Hz.
+        let Some(rate) = monitor.refresh_rate_millihertz().filter(|&rate| rate > 1_000) else {
+            return Self::new(60_000);
+        };
+        let clock = Self::new(rate);
+        MONITOR_CLOCKS.with(|clocks| clocks.borrow_mut().insert(monitor, clock));
+        clock
+    }
+
+    fn until_next_frame(self) -> Duration {
+        // Late wakeups skip elapsed slots instead of shifting the subsequent frames.
+        let elapsed_in_slot = self.epoch.elapsed().as_nanos() % u128::from(self.period_ns);
+        Duration::from_nanos(self.period_ns - elapsed_in_slot as u64)
+    }
+}
+
+impl TimerBasedFrameThrottle {
+    fn arm(timer: &Rc<Timer>, window_adapter: Weak<WinitWindowAdapter>, clock: Rc<Cell<FrameClock>>) {
+        let weak_timer = Rc::downgrade(timer);
+        timer.start(TimerMode::SingleShot, clock.get().until_next_frame(), move || {
+            let Some(adapter) = window_adapter.upgrade() else { return };
+            if adapter.pending_redraw()
+                && adapter.visibility() != WindowVisibility::Hidden
+                && !adapter.is_minimized_on_screen()
+                && let Some(window) = adapter.winit_window()
+                && let Some(timer) = weak_timer.upgrade()
+            {
+                if clock.get().display_generation != DISPLAY_GENERATION.with(Cell::get) {
+                    clock.set(FrameClock::for_window(&window));
+                }
+                Self::arm(&timer, window_adapter.clone(), clock.clone());
+                window.request_redraw();
+            } else {
+                adapter.cancel_pending_redraw();
+            }
+        });
+    }
+}
+
+impl FrameThrottle for TimerBasedFrameThrottle {
+    fn request_throttled_redraw(&self, winit_window: &winit::window::Window) {
+        if !self.timer.running() {
+            self.clock.set(FrameClock::for_window(winit_window));
+            Self::arm(&self.timer, self.window_adapter.clone(), self.clock.clone());
+            winit_window.request_redraw();
+        }
+    }
+
+    fn window_monitor_may_have_changed(&self, window: &winit::window::Window) {
+        self.clock.set(FrameClock::for_window(window));
+    }
+}]=])
+
+set(skia_wgpu internal/renderers/skia/wgpu_30_surface.rs)
+awj_slint_replace(${skia_wgpu}
+    [=[        surface_config.present_mode = wgpu::PresentMode::AutoVsync;
+
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);]=]
+    [=[        surface_config.present_mode = wgpu::PresentMode::AutoVsync;
+        // DXGI's VRR path requires sync interval zero. Keep FIFO as the default.
+        #[cfg(target_os = "windows")]
+        if adapter.get_info().backend == wgpu::Backend::Dx12 {
+            if matches!(std::env::var("AWJ_DX12_VRR").as_deref(), Ok("1"))
+                && swapchain_capabilities.present_modes.contains(&wgpu::PresentMode::Immediate)
+            {
+                surface_config.present_mode = wgpu::PresentMode::Immediate;
+            } else {
+                // DX12 allocates one more swapchain buffer than this frame limit.
+                surface_config.desired_maximum_frame_latency = 1;
+            }
+        }
+
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);]=])
+awj_slint_replace(${skia_wgpu}
+    [=[    fn name(&self) -> &'static str {
+        if self.surface.is_some() { "wgpu" } else { "wgpu-texture" }
+    }]=]
+    [=[    fn name(&self) -> &'static str {
+        if self.surface.is_none() {
+            return "wgpu-texture";
+        }
+
+        match self.wgpu.adapter.get_info().backend {
+            wgpu::Backend::Dx12 if self.surface_config.borrow().as_ref()
+                .is_some_and(|config| config.present_mode == wgpu::PresentMode::Immediate) =>
+            {
+                "wgpu/DX12 VRR"
+            }
+            wgpu::Backend::Dx12 => "wgpu/DX12",
+            wgpu::Backend::Vulkan => "wgpu/Vulkan",
+            wgpu::Backend::Metal => "wgpu/Metal",
+            _ => "wgpu",
+        }
+    }
+]=])
+# SoftComboBox handles the visual exit, including a click outside its native popup.
+awj_slint_replace(internal/common/enums.rs [=[                /// Does not close the `PopupWindow` automatically when user clicks.
+                NoAutoClose,]=] [=[                /// Does not close the `PopupWindow` automatically when user clicks.
+                NoAutoClose,
+
+                /// Clears is-open on dismissal so the component can animate before calling close().
+                AnimatedCloseOnClickOutside,]=])
+awj_slint_replace(internal/core/window.rs
+    "\n    is_open_setter: Box<dyn Fn(bool)>,\n"
+    "\n    is_open_setter: Rc<dyn Fn(bool)>,\n")
+awj_slint_replace(internal/core/window.rs
+    "            is_open_setter,\n            properties_tracker,"
+    "            is_open_setter: Rc::from(is_open_setter),\n            properties_tracker,")
+awj_slint_replace(internal/core/window.rs
+    "                PopupClosePolicy::CloseOnClickOutside => !mouse_inside_popup() && pressed_event,"
+    "                PopupClosePolicy::CloseOnClickOutside\n                | PopupClosePolicy::AnimatedCloseOnClickOutside => !mouse_inside_popup() && pressed_event,")
+awj_slint_replace(internal/core/window.rs
+    "            WindowInner::from_pub(parent_adapter.window()).close_popup(popup_id);"
+    "            WindowInner::from_pub(parent_adapter.window()).dismiss_popup(popup_id);")
+awj_slint_replace(internal/core/window.rs [=[            let close_on_escape = if let Some(popup) = window.active_popups.borrow().last() {
+                popup.close_policy == PopupClosePolicy::CloseOnClick
+                    || popup.close_policy == PopupClosePolicy::CloseOnClickOutside
+            } else {
+                false
+            };
+
+            if close_on_escape {
+                window.close_top_popup();
+            }]=] [=[            let popup_to_dismiss = window.active_popups.borrow().last()
+                .filter(|popup| popup.close_policy != PopupClosePolicy::NoAutoClose)
+                .map(|popup| popup.popup_id);
+            if let Some(popup_id) = popup_to_dismiss {
+                window.dismiss_popup(popup_id);
+            }]=])
+awj_slint_replace(internal/core/window.rs [=[    /// Removes the popup matching the given ID.]=] [=[    fn dismiss_popup(&self, popup_id: NonZeroU32) {
+        let close_signal = self.active_popups.borrow().iter().find(|popup| {
+            popup.popup_id == popup_id
+                && popup.close_policy == PopupClosePolicy::AnimatedCloseOnClickOutside
+        }).map(|popup| popup.is_open_setter.clone());
+        if let Some(signal) = close_signal {
+            signal(false);
+        } else {
+            self.close_popup(popup_id);
+        }
+    }
+
+    /// Removes the popup matching the given ID.]=])
+
+set(fluent_scrollview internal/compiler/widgets/fluent/scrollview.slint)
+awj_slint_replace(${fluent_scrollview}
+    "    property <length> track-size:"
+    [=[    out property <bool> interacting: touch-area.has-hover || touch-area.pressed
+        || up-scroll-button.has-hover || down-scroll-button.has-hover
+        || up-scroll-button.pressed || down-scroll-button.pressed;
+    property <length> track-size:]=])
+awj_slint_replace(${fluent_scrollview}
+    "    in property <ScrollBarPolicy> vertical-scrollbar-policy <=> vertical-bar.policy;"
+    "    out property <bool> vertical-scrollbar-active: vertical-bar.visible && vertical-bar.interacting;\n    in property <ScrollBarPolicy> vertical-scrollbar-policy <=> vertical-bar.policy;")
+awj_slint_replace(${fluent_scrollview}
+    "            root.value = min(0px, root.value + root.step-size);"
+    "            root.value = min(0px, root.value + root.step-size);\n            root.scrolled();")
+awj_slint_replace(${fluent_scrollview}
+    "            root.value = max(-root.maximum, root.value - root.step-size);"
+    "            root.value = max(-root.maximum, root.value - root.step-size);\n            root.scrolled();")
+awj_slint_replace(internal/compiler/widgets/fluent/scrollview.slint [=[        scroll-event(event) => {
+            if (root.horizontal && event.delta-x != 0) {
+                root.value = max(-root.maximum, min(0px, root.value + event.delta-x));
+                return accept;
+            } else if (!root.horizontal && event.delta-y != 0) {
+                root.value = max(-root.maximum, min(0px, root.value + event.delta-y));
+                return accept;
+            }
+            reject
+        }]=] [=[        // Let Flickable apply wheel motion even when the pointer is over the scrollbar.
+        scroll-event => { return reject; }]=])
+
+# Native rendering tests use notifier callbacks without importing WGPU handles in C++.
+awj_slint_replace(api/cpp/Cargo.toml
+    "testing = [\"dep:i-slint-backend-testing\"]"
+    "testing = [\"dep:i-slint-backend-testing\", \"i-slint-backend-selector/unstable-wgpu-30\"]")
 awj_slint_replace(api/cpp/include/private/slint_config.h
     "#    if defined(_MSC_VER)"
     "#    if defined(SLINT_STATIC)\n#        define SLINT_DLL_IMPORT\n#    elif defined(_MSC_VER)")
@@ -61,6 +321,16 @@ awj_slint_replace(internal/core/window.rs
 # Winit still reports one DroppedFile per path. Batch per window and event turn;
 # preserve PathBuf bytes, including non-UTF-8 Unix paths and embedded newlines.
 set(adapter internal/backends/winit/winitwindowadapter.rs)
+awj_slint_replace(${adapter}
+    "        GetClientRect, GetWindowThreadProcessId, WM_ERASEBKGND, WM_NCDESTROY,"
+    "        GetClientRect, GetWindowThreadProcessId, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_NCDESTROY,")
+awj_slint_replace(${adapter}
+    "            // SAFETY: forwards the message unchanged.\n            _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },"
+    "            WM_DISPLAYCHANGE => {\n                crate::frame_throttle::display_configuration_changed();\n                // SAFETY: forwards the original notification to winit.\n                unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }\n            }\n            // SAFETY: forwards the message unchanged.\n            _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },")
+
+awj_slint_replace(${adapter}
+    "        match event {\n            WinitWindowEvent::RedrawRequested => self.draw()?,"
+    "        if matches!(event, WinitWindowEvent::Moved(_) | WinitWindowEvent::Resized(_) | WinitWindowEvent::ScaleFactorChanged { .. } | WinitWindowEvent::Focused(true))\n            && let WinitWindowOrNone::HasWindow { frame_throttle, .. } = &*self.winit_window_or_none.borrow()\n        {\n            frame_throttle.window_monitor_may_have_changed(winit_window);\n        }\n\n        match event {\n            WinitWindowEvent::RedrawRequested => self.draw()?,")
 awj_slint_replace(${adapter}
     "    cursor_pos: Cell<LogicalPoint>,"
     "    cursor_pos: Cell<LogicalPoint>,\n    pending_native_file_drops: RefCell<Vec<std::path::PathBuf>>,")
@@ -88,7 +358,7 @@ awj_slint_replace(${adapter}
             WinitWindowEvent::CloseRequested => {]=])
 awj_slint_replace(${adapter}
     "            WinitWindowEvent::CursorMoved { position, .. } => {"
-    "            WinitWindowEvent::DroppedFile(path) => {\n                self.pending_native_file_drops.borrow_mut().push(path);\n            }\n            WinitWindowEvent::CursorMoved { position, .. } => {")
+    "            WinitWindowEvent::DroppedFile(path) => {\n                self.pending_native_file_drops.borrow_mut().push(path.to_path_buf());\n            }\n            WinitWindowEvent::CursorMoved { position, .. } => {")
 awj_slint_replace(${adapter}
     "    fn dispatch_internal_event(&self, event: impl Into<corelib::platform::InternalEvent>) {"
     [=[    // AWJ_NATIVE_FILE_DND_V3: no RefCell borrow may cross a UI callback.
@@ -119,7 +389,7 @@ awj_slint_replace(internal/backends/winit/event_loop.rs
             .filter_map(|window| window.upgrade()).collect::<Vec<_>>();
         for window in windows { window.flush_pending_native_file_drops(); }]=])
 
-# FilterModel still fails to shift rejected insertions in 1.18.1. Mapping changes
+# FilterModel still fails to shift rejected insertions in 1.19.1. Mapping changes
 # must notify consumers that expose source row indices, even when no row matches.
 set(models api/cpp/include/private/slint_models.h)
 awj_slint_replace(${models}
@@ -145,18 +415,11 @@ awj_slint_replace(${models}
     [=[        // Source indices also change when only rejected rows are removed.
         target_model.notify_reset();]=])
 
-# 圆角裁剪的离屏纹理也需对齐物理像素，避免分数 DPI 下文字再次被线性采样。
-# 裁剪路径、纹理和覆盖区同步对齐，不能只平移纹理而额外截掉贴边内容。
+# Keep the pre-alignment clip so a rounded layer cannot paint past its original bounds.
 awj_slint_replace(internal/renderers/femtovg/itemrenderer.rs
-    [=[                    canvas.intersect_scissor(
-                        layer_origin.x,
-                        layer_origin.y,
-                        layer_image_width,
-                        layer_image_height,
-                    );
-                    canvas.fill_path(&layer_path, &layer_image_paint);]=]
+    [=[                    let aligned = Self::pixel_align_origin(canvas, layer_origin);
+                    // The layer_path can be bigger]=]
     [=[                    // AWJ_ROUNDED_CLIP_PIXEL_ALIGNMENT
-                    // 对齐后的圆角仍受原矩形约束，不能越出父图层缓存的逻辑边界。
                     let clip_bounds = clip_rect * self.scale_factor;
                     canvas.intersect_scissor(
                         clip_bounds.origin.x,
@@ -164,17 +427,8 @@ awj_slint_replace(internal/renderers/femtovg/itemrenderer.rs
                         clip_bounds.size.width,
                         clip_bounds.size.height,
                     );
-                    let restore_transform = Self::pixel_align_origin(canvas, layer_origin);
-                    canvas.intersect_scissor(
-                        layer_origin.x,
-                        layer_origin.y,
-                        layer_image_width,
-                        layer_image_height,
-                    );
-                    canvas.fill_path(&layer_path, &layer_image_paint);
-                    if restore_transform {
-                        canvas.restore();
-                    }]=])
+                    let aligned = Self::pixel_align_origin(canvas, layer_origin);
+                    // The layer_path can be bigger]=])
 
 # Runtime PNG/JPEG remain enabled by workspace image features; SVG stays explicit.
 # The host slint-compiler retains image-default-formats for build-time resources.
@@ -182,69 +436,21 @@ awj_slint_replace(api/cpp/Cargo.toml
     [=[  "i-slint-core/image-default-formats",]=]
     [=[  # AWJ_RUNTIME_IMAGES: keep PNG/JPEG/SVG, omit other runtime decoders.]=])
 
-# Slint #13568 / merge 08a297b7151e52b98b500b4424a8dee770fc7b58.
-# Both software-renderer dirty-region paths already round_out() in 1.18.1.
-# Read the Win32 invalid region before winit validates it, not the whole window.
-set(_awj_dirty_call_before "        self.pending_redraw.set(false);\n\n        if let Some(winit_window)")
-set(_awj_dirty_call_after "        self.pending_redraw.set(false);\n\n        #[cfg(target_os = \"windows\")]\n        self.mark_windows_update_region_dirty();\n\n        if let Some(winit_window)")
-awj_slint_replace(${adapter} "${_awj_dirty_call_before}" "${_awj_dirty_call_after}")
-set(_awj_dirty_method_before "    pub fn window_state_event(&self) {")
-set(_awj_dirty_method_after [=[    /// Windows invalidates the surface on DPI changes, independently of buffer age.
-    /// winit delivers the redraw before validating this region (Slint #13568).
-    #[cfg(target_os = "windows")]
-    fn mark_windows_update_region_dirty(&self) {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows::Win32::Foundation::{HWND, RECT};
-        use windows::Win32::Graphics::Gdi::GetUpdateRect;
-
-        let Some(winit_window) = self.winit_window_or_none.borrow().as_window() else { return };
-        let Ok(window_handle) = winit_window.window_handle() else { return };
-        let RawWindowHandle::Win32(win32_handle) = window_handle.as_raw() else { return };
-        let hwnd = HWND(win32_handle.hwnd.get() as *mut core::ffi::c_void);
-
-        let mut update_rect = RECT::default();
-        if !unsafe { GetUpdateRect(hwnd, Some(&mut update_rect), false) }.as_bool() {
-            return;
-        }
-
-        let physical_rect = euclid::Box2D::<i32, PhysicalPx>::new(
-            euclid::point2(update_rect.left, update_rect.top),
-            euclid::point2(update_rect.right, update_rect.bottom),
-        )
-        .to_rect()
-        .cast::<Coord>();
-        let logical_rect: LogicalRect =
-            physical_rect / ScaleFactor::new(self.window().scale_factor());
-        self.renderer().as_core_renderer().mark_dirty_region(logical_rect.into());
-    }
-
-    pub fn window_state_event(&self) {]=])
-awj_slint_replace(${adapter} "${_awj_dirty_method_before}" "${_awj_dirty_method_after}")
-
 set(_awj_all_pristine TRUE)
-set(_awj_all_legacy TRUE)
 set(_awj_all_patched TRUE)
 foreach(_awj_file _awj_hash IN ZIP_LISTS _awj_files _awj_hashes)
     string(SHA256 _awj_actual "${_awj_base_${_awj_file}}")
     if(NOT _awj_actual STREQUAL _awj_hash)
-        message(FATAL_ERROR "Slint 1.18.1 original-source SHA256 mismatch in ${_awj_file}: ${_awj_actual}")
-    endif()
-    set(_awj_legacy "${_awj_work_${_awj_file}}")
-    if(_awj_file STREQUAL adapter)
-        string(REPLACE "${_awj_dirty_call_after}" "${_awj_dirty_call_before}" _awj_legacy "${_awj_legacy}")
-        string(REPLACE "${_awj_dirty_method_after}" "${_awj_dirty_method_before}" _awj_legacy "${_awj_legacy}")
+        message(FATAL_ERROR "Slint 1.19.1 original-source SHA256 mismatch in ${_awj_file}: ${_awj_actual}")
     endif()
     if(NOT "${_awj_input_${_awj_file}}" STREQUAL "${_awj_base_${_awj_file}}")
         set(_awj_all_pristine FALSE)
-    endif()
-    if(NOT "${_awj_input_${_awj_file}}" STREQUAL "${_awj_legacy}")
-        set(_awj_all_legacy FALSE)
     endif()
     if(NOT "${_awj_input_${_awj_file}}" STREQUAL "${_awj_work_${_awj_file}}")
         set(_awj_all_patched FALSE)
     endif()
 endforeach()
-if(NOT _awj_all_pristine AND NOT _awj_all_legacy AND NOT _awj_all_patched)
+if(NOT _awj_all_pristine AND NOT _awj_all_patched)
     message(FATAL_ERROR "Slint patch: partially patched source tree refused")
 endif()
 
@@ -284,7 +490,7 @@ if(DEFINED AWJ_WINIT_SOURCE_DIR AND NOT AWJ_WINIT_SOURCE_DIR STREQUAL "")
         set(_awj_manifest_patched TRUE)
     endif()
     string(SHA256 _awj_actual "${_awj_manifest_base}")
-    if(NOT _awj_actual STREQUAL "4d310173b3d954f72731f4635a3c1c570d351295bb25fb364e496e5dd3e44242")
+    if(NOT _awj_actual STREQUAL "eb6ac4e690c457e1a2f4ef5ba4f567ec06dab8d98022bbdb2136c67317623560")
         message(FATAL_ERROR "Slint Cargo.toml original-source SHA256 mismatch: ${_awj_actual}")
     endif()
     set(_awj_lock_before [=[[[package]]
@@ -306,7 +512,7 @@ dependencies = []=])
         set(_awj_lock_patched TRUE)
     endif()
     string(SHA256 _awj_actual "${_awj_lock_base}")
-    if(NOT _awj_actual STREQUAL "4ef25a0b68e724259e574fe5ba4ec19c71dbe15a85cb3d304f6c376b47f2aa7a")
+    if(NOT _awj_actual STREQUAL "356a8c056142f927837a4d6ced1f9ca7d695e7358d85c39a7d9cdad457335a56")
         message(FATAL_ERROR "Slint Cargo.lock original-source SHA256 mismatch: ${_awj_actual}")
     endif()
     if(NOT _awj_manifest_patched STREQUAL _awj_lock_patched)
@@ -327,4 +533,4 @@ foreach(_awj_file IN LISTS _awj_files)
         file(WRITE "${SOURCE_DIR}/${_awj_file}" "${_awj_work_${_awj_file}}")
     endif()
 endforeach()
-message(STATUS "Slint 1.18.1 patches: original hashes and complete patch state verified")
+message(STATUS "Slint 1.19.1 patches: original hashes and complete patch state verified")

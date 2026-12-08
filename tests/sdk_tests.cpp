@@ -57,6 +57,19 @@ int main() {
   desc.timestamp = -42;
   desc.frame_id = 123;
   CHECK(awj_frame_validate(context, &desc) == AWJ_OK);
+  awj_encode_options encoding;
+  awj_encode_options_init(&encoding);
+  awj_result* result{};
+  CHECK(awj_transcode_image(context, AWJ_INPUT_HEIF, nullptr, 0, 0, &encoding, &result) == AWJ_INVALID_ARGUMENT);
+  CHECK(!result);
+  CHECK(awj_transcode_image(context, 0, pixels.data(), pixels.size(), 0, &encoding, &result) == AWJ_INVALID_ARGUMENT);
+  CHECK(!result);
+  if (awj_capabilities() & AWJ_CAP_ENCODED_IMAGES) {
+    encoding.copy_policy = AWJ_COPY_REQUIRE_BORROWED;
+    CHECK(awj_transcode_image(context, AWJ_INPUT_HEIF, pixels.data(), pixels.size(), 0, &encoding, &result) ==
+          AWJ_COPY_REQUIRED);
+    CHECK(!result);
+  }
   Owner owner;
   awj_owner lifetime{&owner, retain, release};
   awj_frame* frame{};

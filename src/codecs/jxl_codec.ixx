@@ -2015,7 +2015,7 @@ class JXLImageEncoder final : public ImageEncoder {
         return awj::compat::unexpected{"设置 JXL effort 失败。"};
       }
 
-      // libjxl 0.12.0 encode.h/types.h: BasicInfo is the codestream depth;
+      // libjxl encode.h/types.h: BasicInfo is the codestream depth;
       // FROM_PIXEL_FORMAT describes the *input* scale. RGBA16/RGB16 samples
       // remain full-range 0..65535 for 10/12-bit output (not unscaled 0..1023/
       // 4095). libjxl performs the real rescaling/quantization, including alpha.

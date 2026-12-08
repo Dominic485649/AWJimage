@@ -18,6 +18,7 @@
 ## 本地候选
 
 1. Windows 使用 `release.ps1 -LocalCandidate -SkipUpdateManifest`，可指定本项目内的独立 build、runtime、vcpkg installed 和源缓存路径。脚本记录源码指纹，并在编译前后核对源码未变化。
+   1.4.0 起，Windows 的 Skia 依赖也使用静态 MSVC CRT。从源码构建 Skia 时使用 LLVM 和 Windows SDK。如果 Windows 路径长度限制影响构建，可用上游支持的 SKIA_SOURCE_DIR 指向已同步依赖的短路径。AWJ 主程序仍由 MSVC 构建。
 2. Linux 必须在原生文件系统编译和打包。现有 WSL 工作区可就地增量修复，稳定后统一源码差异；不通过 Windows 共享路径或 `/mnt` 编译。
 3. Linux 打包器使用 `--local-candidate --build-directory <原生构建目录>`，保持原有 Clang 23／libc++／Release／IPO／x86-64-v3，再做一次增量构建并绑定二进制 SHA256 与前后源码指纹。记录真实 HEAD 与 dirty 状态；旧 `--candidate-head` 仍要求干净源码，不将其误用作 dirty 工作区许可。
 4. Windows 审查候选可以先单独交付，不要求为用户审查提前构建 Linux。组装完整跨平台候选时，两平台必须具有相同源码指纹、正确版本和有效 patch 锁；完成对应的两平台测试、HDR 数学、ISO 协议、采样、原生 UI 和原始 JXR 验收后，使用 `scripts/package-release.ps1 -LocalCandidate -VerificationReportPath <验收报告>` 验证报告及两平台构建证据，再创建全新 staging。

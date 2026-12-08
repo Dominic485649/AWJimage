@@ -1,5 +1,5 @@
 import { CheckBox, LineEdit, ScrollView, ListView, TextEdit, Button } from "std-widgets.slint";
-import { DropRegion, TaskRow, LargeImageRow, UpdateHistoryRow, ComboOption, SoftComboBox, SoftButton, ParamHint } from "studio_components.slint";
+import { DropRegion, TaskRow, LargeImageRow, UpdateHistoryRow, ComboOption, SoftComboBox, SoftButton, ParamHint, SlidingHighlight } from "studio_components.slint";
 import { StudioTheme } from "studio_theme.slint";
 
 struct QueueColumn { title: string, offset: length, width: length, shown: bool }
@@ -532,11 +532,13 @@ export component QueuePage inherits VerticalLayout {
                 }
 
                 queue-viewport := Rectangle {
+                    property <int> hovered-row: -1;
                     x: 0px;
                     y: queue-table.list-top;
                     width: parent.width;
                     height: max(0px, parent.height - self.y);
                     background: root.dark-mode ? #202020 : #ffffff;
+                    clip: true;
 
                     // The unused table surface appends external drops; row
                     // DropAreas above it keep their internal reorder targets.
@@ -598,7 +600,7 @@ export component QueuePage inherits VerticalLayout {
                          Rectangle {
                              width: parent.width;
                              height: parent.height;
-                             background: root.selected-queue-index == drop-row.source-index ? root.accent-soft : (drop-row.has-drag ? (root.dark-mode ? #303030 : #e7f1ff) : (row-touch.has-hover ? (root.dark-mode ? #343434 : #edf5ff) : (index / 2 * 2 == index ? (root.dark-mode ? #272727 : #f4f8fe) : transparent)));
+                             background: root.selected-queue-index == drop-row.source-index ? root.accent-soft : (drop-row.has-drag ? (root.dark-mode ? #303030 : #e7f1ff) : (index / 2 * 2 == index ? (root.dark-mode ? #272727 : #f4f8fe) : transparent));
                              border-radius: 3px;
                              accessible-role: list-item;
                              accessible-label: row.filename + "，" + row.status;
@@ -630,6 +632,13 @@ export component QueuePage inherits VerticalLayout {
                              row-touch := TouchArea {
                                  width: parent.width;
                                  height: parent.height;
+                                 changed has-hover => {
+                                     if (self.has-hover) {
+                                         queue-viewport.hovered-row = index;
+                                     } else if (queue-viewport.hovered-row == index) {
+                                         queue-viewport.hovered-row = -1;
+                                     }
+                                 }
                                  pointer-event(event) => {
                                      // 选中与详情由 C++ 侧在 up 事件处理：那里能读到
                                      // drag_reordered，避免拖动排序后的释放误开详情。
@@ -655,6 +664,18 @@ export component QueuePage inherits VerticalLayout {
                      }
                      }
                  }
+                    }
+
+                    Rectangle {
+                        y: queue-list.content-y;
+                        width: queue-list.visible-width;
+                        if queue-viewport.hovered-row >= 0: queue-hover-highlight := SlidingHighlight {
+                            y: queue-viewport.hovered-row * 34px;
+                            width: parent.width;
+                            height: 34px;
+                            border-radius: 3px;
+                            background: root.dark-mode ? #ffffff16 : #0d6efd14;
+                        }
                     }
                 }
 

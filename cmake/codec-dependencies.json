@@ -1,10 +1,10 @@
 {
-  "awj_version": "1.3.7",
-  "selected_at": "2026-11-06",
-  "reviewed_at": "2026-11-12",
-  "review_scope": "1.3.6 未发布候选：保留已固定的编码依赖版本，不升级无关依赖；复核 libavif 1.4.2 Grid 波次预算补丁、预缩放层完整指纹及重入/拒绝契约，并验证应用阶段 CPU/内存准入和原生 Markdown 展示。此次本地复核未重新执行上游最新发行检查，也不授予签名、上传或正式发布权限。",
-  "policy": "Select latest stable upstream releases when preparing each AWJ version; resolve tags to full commits, verify source SHA-256, and commit this lock together with local patches. Builds never resolve latest or main.",
-  "vcpkg_baseline": "d4c0a46cb8f63e5c9fa007d13baf1cb3e43bf7e3",
+  "awj_version": "1.4.0",
+  "selected_at": "2026-12-08",
+  "reviewed_at": "2026-12-08",
+  "review_scope": "复核 AWJ 1.4.0 的公开稳定发行、vcpkg 基线和本地补丁，将 AOM 固定到本次核对的官方 main 提交。",
+  "policy": "Select latest stable upstream releases when preparing each AWJ version. Pin AOM to the official main commit selected for this AWJ version. Verify downloaded source archives and local patches by hash. Builds use immutable source pins.",
+  "vcpkg_baseline": "085a2c3559229d0f0828d8eabc5d8acecefef2ba",
   "libultrahdr": {
     "tag": "v2.0.2",
     "commit": "e5f5a022fe96fc4dc2ee35c19f733a50df807abe",
@@ -71,26 +71,24 @@
     }
   },
   "slint": {
-    "tag": "v1.18.1",
-    "commit": "372cf0ee5577c3dfec309a45e7b778ba4e81b734",
-    "url": "https://codeload.github.com/slint-ui/slint/tar.gz/372cf0ee5577c3dfec309a45e7b778ba4e81b734",
-    "sha256": "e25f9e2dc37ad2cf11166ac0df400f59772b024b22bb9577d729af68291f3481",
+    "tag": "v1.19.1",
+    "commit": "5d235f5fbf237c74d18c1c6af4dd1821fe46acd0",
+    "url": "https://codeload.github.com/slint-ui/slint/tar.gz/5d235f5fbf237c74d18c1c6af4dd1821fe46acd0",
+    "sha256": "ec59417cf0c6c6d0d1120bd476235bc9b0667b19ec58518240f37d8456c9a372",
     "patches": [
       "cmake/patch_slint_static_import.cmake"
     ],
-    "backport_commits": [
-      "08a297b7151e52b98b500b4424a8dee770fc7b58"
-    ]
+    "upstreamed_patch": "08a297b7151e52b98b500b4424a8dee770fc7b58"
   },
   "libjxl": {
-    "tag": "v0.12.0",
-    "commit": "a7a9c787341cf703dede03c2009fa460cae5e5df",
-    "url": "https://github.com/libjxl/libjxl/archive/refs/tags/v0.12.0.tar.gz",
-    "sha256": "03e9be69a30be4011f559da75328b6d7cea8ad921fabfbd551ce10bf45cdc992",
-    "sha512": "71d45123e47588c8028c0e01a7820c7a18d98df05c29b5318ab6858eaff5f249879763907201ba19a93f817c6ef75c393c1974d2a0cc8e461c4e2709ca6fa45f",
+    "tag": "v0.13.0",
+    "commit": "5a7da83447212fe4900fc29ce97430b881caa67e",
+    "url": "https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz",
+    "sha256": "24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2",
+    "sha512": "f5a6cc4c875c9cdd217001096d34e5912afffdf3a58bae816c1c28c7e241eb0909ea37af0bef6d4b2fb8fae20ae94e29b2ef30fb65f778d4a7d62e07e20e3f85",
     "source": "vcpkg-overlays/libjxl",
     "gain_map_utility_sha256": {
-      "lib/extras/gain_map.cc": "74a4750a4014ec995807019ea7ae58679fe684d90545562581a408c25c5bdca9",
+      "lib/extras/gain_map.cc": "8594d8047237a023cdebbb48dc13f13dd0edee2fa8babc6948830c380344ada5",
       "lib/extras/compressed_icc.cc": "db4a5b2f2838bcbd805952b145c353d2b1d4bf00ce93c5fdf57d2c807ad1bc5f"
     },
     "patches": [
@@ -98,12 +96,13 @@
     ]
   },
   "dav1d": {
-    "url": "https://github.com/videolan/dav1d/archive/refs/tags/1.5.4.tar.gz",
-    "commit": "54706fc6bc0cdecab7e9593974a4039cc038fca7",
-    "sha256": "a1d5b63d2d38ec9bd03acf643caa51fa22edd1e89c5a109c4807717216bbec07",
+    "url": "https://github.com/videolan/dav1d/archive/refs/tags/1.5.5.tar.gz",
+    "commit": "6c7bee685677fd997a431302be4fea8ea4017606",
+    "sha256": "76ad07ab121d68407b64a6f50f540c90ca0b066d178bdc9adbea14acf4ce25a9",
     "source": "vcpkg-overlays/dav1d",
-    "version": "1.5.4",
-    "tag": "1.5.4"
+    "version": "1.5.5",
+    "tag": "1.5.5",
+    "sha512": "1bd117c17b6cb0a40278d87c068e76bffef80baa196662b08711b9fa4b10b8ac37fecb2ba00c77cfac9c3d1d94eb3e942663f7bf0fa3e4168723e4d08d937152"
   },
   "libjpeg-turbo": {
     "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.2.1.tar.gz",
@@ -143,21 +142,21 @@
     "tag": "v1.6.0"
   },
   "lcms": {
-    "url": "https://github.com/mm2/Little-CMS/archive/refs/tags/lcms2.19.1.tar.gz",
-    "commit": "21c582a594fe5279f90c0b93437c398f93bf62b0",
-    "sha256": "267705e278e2f7c2fb886c259dadcbaeb2be52748bcbc71c79f08aacacb7a709",
-    "source": "vcpkg baseline",
-    "version": "2.19.1",
-    "tag": "lcms2.19.1"
+    "url": "https://github.com/mm2/Little-CMS/archive/refs/tags/lcms2.20.tar.gz",
+    "commit": "7717fce0d85447ef3b2df0cca2e99207c15eeecd",
+    "sha256": "49908a4492fe7fc886517d636474bd953ebe698d38ecd3ee5862dfa308dd43ae",
+    "source": "vcpkg-overlays/lcms",
+    "version": "2.20",
+    "tag": "lcms2.20",
+    "sha512": "3e63d632d3a49ee155fc7520b8e6355c35befefba6e0091df193074401ad3dbd73461fe3265ed0955c25f8818ae496ea2895e4df2c29a724bb0f0ee810a5680c"
   },
   "aom": {
-    "tag": "v3.15.3",
-    "url": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz",
-    "version": "3.15.3",
-    "sha256": "12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04",
-    "commit": "19d472d7b445d7013445ffbaff925a6fc3cda0eb",
-    "source": "vcpkg-overlays/aom",
-    "sha512": "c2b32bf25c009e9d360d48cca4891c5894ccf5f37c05889755ee9301dce9d40693ba72d2681a369902706d7106b7fc91269a66b761f7cb85061f2b51963a6113"
+    "tag": "main",
+    "commit": "d05298bb390b6dab068284bfb6fc5e758f78b8e6",
+    "tree": "5ee87bdd07202b98de64d15f39fbace131c93bd0",
+    "url": "https://aomedia.googlesource.com/aom",
+    "version": "main-20261208-d05298bb",
+    "source": "vcpkg-overlays/aom"
   },
   "giflib": {
     "tag": "6.1.3",
@@ -177,28 +176,23 @@
     "cmake/patch_libavif_gain_map_threads.cmake": "4e9c07fa155b552bbaba3dea8e86d7dd898b427c542cd4afdb6f6104f93a3bb4",
     "src/codecs/avif_gain_map_thread_adapter.h": "4836b8d8b1cbcbe1e9411a32edfd29f79f4062981e0be6af40f11e70baef0b9e",
     "cmake/patch_jpegli_allocator.cmake": "04104442f3e4b29068ca1eb4f6e661b8f730844537ebdd0600ff67f55cdcad4c",
-    "cmake/patch_slint_static_import.cmake": "88f883a461109f8b777650065625f0af19ff6a3b33bcf17018fca3bd891f297c",
+    "cmake/patch_slint_static_import.cmake": "ce64723316428cc73c7519f9262612bf67a975b716b328e2106849086ecce4c8",
     "vcpkg-overlays/libjxl/fix-dependencies.patch": "f57a52305f168815b11aa6f1e284a525ffa3471c7a5b5c47d0d61684fbb579cf",
     "vcpkg-overlays/aom/aom-rename-static.diff": "94f8f7fc7a7b661d488733cf43fb90e94f2cc345ae2317f6d5a2d3b2fc5f57ad",
     "vcpkg-overlays/aom/aom-uninitialized-pointer.diff": "5a07138d20ac842bf1b491bdeaae17bf6fbae4c6c085e544361ef2d8cec6d2b0",
-    "vcpkg-overlays/aom/portfile.cmake": "d2f4fa04aa0abf80fb801bf099b1e2ef665dd0dbc6a348810de8e0b0072764cd",
-    "vcpkg-overlays/aom/vcpkg.json": "e07e3637400e9fea1c40193aa0ba3a13c741addf3b084bff5e43486ec649588f",
-    "vcpkg-overlays/dav1d/portfile.cmake": "0dbcaeb1ed440a7089ab7261fb8ada8e1bf7f002d6bc4baa18cee2f20c13bced",
+    "vcpkg-overlays/aom/portfile.cmake": "49e16387b4787ce8b8cab42f4e42ef3b87674a5e0a17056563943214caf44add",
+    "vcpkg-overlays/aom/vcpkg.json": "3c86f419669f0a0bb656cda2e1efcb7d21ca711bedccce8367951d9e0e974abf",
+    "vcpkg-overlays/dav1d/portfile.cmake": "5e8c2219ed8f266d90450163e23075cd4cbd57020eb0bb689b877e8ac3d2541b",
     "vcpkg-overlays/dav1d/usage": "9a9ed47aee5fdb08fcf21c1585e56c19fd5276f6416fbed9216128a9314bcae0",
-    "vcpkg-overlays/dav1d/vcpkg.json": "c59def987dd9fba57f885019f884b9044041e4dee26bf328d241ecbe2b271b1e",
-    "vcpkg-overlays/libarchive/portfile.cmake": "a4fa3e2f8817d734d4ee0e2b56728e4597db05887655af88bec7941dd9ab4b52",
+    "vcpkg-overlays/dav1d/vcpkg.json": "effee1d116a3d9ed9e53183c8e440f81f0900ba45c7b14bc8aae7cbada1eeb57",
+    "vcpkg-overlays/libarchive/portfile.cmake": "c7e977bd0c0f1e94e27e648a8bb126b477c1f0586036ff58350c31efce47a36c",
     "vcpkg-overlays/libarchive/vcpkg-cmake-wrapper.cmake.in": "216fc7aa427e7ebfb9b6f271ec40eaa5c7bb736e9f14db0e059ad1253c8eae26",
-    "vcpkg-overlays/libarchive/vcpkg.json": "4692bd27a438cebe024b655effc158a34bb8133c77807f00904749f4c5fc0825",
-    "vcpkg-overlays/libjxl/portfile.cmake": "43a7782fe9a8dad945fab11cc8c6c64d17b33dcc4c8ec2a0eb203e650647968e",
-    "vcpkg-overlays/libjxl/vcpkg.json": "26544c5e61c6120693a0b0fe21eeb56553b1db2156d155b00c58d905c28e3ae8",
+    "vcpkg-overlays/libarchive/vcpkg.json": "4f2246f1b812f3e6c76c978a9f3483f3ee94fbfcd4569b3d4fe9c5e66874e567",
+    "vcpkg-overlays/libjxl/portfile.cmake": "578a9360faa06eeb01937589ffd9fefcfe0d0d6c2c50acb191fdc8e6ce9ded52",
+    "vcpkg-overlays/libjxl/vcpkg.json": "9f9fb5ee7f3fa69c7d6554e023790c9eb341ef557952672e5bfc3b17156792bb",
     "vcpkg-overlays/libplacebo/CMakeLists.txt": "5cf761421ea2f22656862d584afbb4fed26ebfac5006f3cfac8c84517b607183",
     "vcpkg-overlays/libplacebo/portfile.cmake": "ced630a5b0d1d8dba745db121ea48faf126560dcd4320d9f60c348be909a98f2",
     "vcpkg-overlays/libplacebo/vcpkg.json": "f66cd79365f2748d426855aea15fe3fbd61b4cca162d5f97a804ca20fdc53d83",
-    "vcpkg-overlays/libyuv/cmake.diff": "656bf8f64eda479762df5e4b6cf30fdc98cf85670b8dc3963f53aa646c218fbd",
-    "vcpkg-overlays/libyuv/libyuv-config.cmake": "cdad93ddebb938e09680f76350a40f053e200522af483cbb1d9aa5ffa5ec1d1d",
-    "vcpkg-overlays/libyuv/portfile.cmake": "472e881a65e284622379c78d94225e8e9689fbdd19178bcb2bd917a3e877cde7",
-    "vcpkg-overlays/libyuv/usage": "0349d92bb20741341ff15af25c416369ff7673323e09865bc0797b8e5070a8d1",
-    "vcpkg-overlays/libyuv/vcpkg.json": "f48f825c171d0bf96f80873a7a12ffb8959b13bb48121f641f364a69a720fa49",
     "cmake/patch_libultrahdr_threads.cmake": "5f027f631cc147b95bc5c749df91d912cfe226cefc288cbfb698e4f2cd77262b",
     "cmake/patch_libultrahdr_iso_only.cmake": "75230938274c8152141aabaef9de78d3ae6c8e8a4067a7d87eee0bf805faa7b5",
     "vcpkg-overlays/libpng/cmake.patch": "e1c91b1739580791b8bfe770981cdb07bf65261caf6b2a99da988a8bb21d4094",
@@ -224,7 +218,13 @@
     "vcpkg-overlays/libpng/ohos-preprocessor-target.patch": "579f617536f0c58c4f81862408523edcaff693d9e7468c908ef380464750cda5",
     "cmake/patch_libultrahdr_ohos.cmake": "5ffd500640bcaf28e46df87d644030b70d127e9a47f24c8e00f91deae35f6b39",
     "cmake/patch_libavif_prescaled_layers.cmake": "1fe231d5e404f6e18d6b091b44cb0df0d7331809344773aeeada4de137175afc",
-    "cmake/libavif-prescaled-768b3dfe.patch": "b139fd9ddc311af626181f19afe602fd802eebff4e5ebdff102436338ef3643e"
+    "cmake/libavif-prescaled-768b3dfe.patch": "b139fd9ddc311af626181f19afe602fd802eebff4e5ebdff102436338ef3643e",
+    "vcpkg-overlays/lcms/fix-shared-library.patch": "5b78866d2e35af4904de1cb698b2e582cd990529e82844450417219f62428588",
+    "vcpkg-overlays/lcms/lcms-config.cmake": "f8345f0e9505005e1c4f135080d784a6548b7125536520fd53e91c3e6f47e80e",
+    "vcpkg-overlays/lcms/lcms2-config.cmake": "f051240e5863c44385f4f42c3bee33f6c2706c618b3eb197465893055b27b946",
+    "vcpkg-overlays/lcms/portfile.cmake": "7aeb47f4ae7ffc83746c06c13455687c199fc34786c5de4b9475d88cc74a1e61",
+    "vcpkg-overlays/lcms/usage": "229cf48d8c8bfda2fc8eefa5588f774b0235697c27e870ef023d0d2ef8092e06",
+    "vcpkg-overlays/lcms/vcpkg.json": "c3520a90133dd9bc02437018c705bec5e281b46ca6aa12a78d4b640cc23d8854"
   },
   "local_build_hash_normalization": "UTF-8 text, CRLF normalized to LF; source archives retain byte-exact hashes",
   "libraw": {
@@ -237,12 +237,12 @@
     "source": "vcpkg baseline"
   },
   "libarchive": {
-    "tag": "v3.8.10",
-    "commit": "0c48412be2d94afe1859a807ea7896a18d8900bd",
-    "url": "https://github.com/libarchive/libarchive/archive/refs/tags/v3.8.10.tar.gz",
-    "sha256": "6ec4ad1b96f92f9fe3a74bac2647e7b122a4496aa804e2fb9b50f2030283582c",
-    "sha512": "27b65bea66974a7f6279a3ceba77a3d0e2967c47a5ff56d91d3e2522326238bf5eca3965aefaabca830d5b1a0f44e1bad625a9f8d140d6cd6da307bf04881a24",
-    "version": "3.8.10",
+    "tag": "v3.8.11",
+    "commit": "03036ffa409a2aa1c5bbad35be2202641a040fda",
+    "url": "https://github.com/libarchive/libarchive/archive/refs/tags/v3.8.11.tar.gz",
+    "sha256": "6e9560b2e0659ff688c5efb7717a68bb06b28ef65a69addcd6c424eaf9c319b1",
+    "sha512": "6dba1d8899865304dc848b1ed43cfd2ee0d546084e6bb9ab1d6f693b048e54886e7323e92f19e164ef183afc785f7696c4010b81e63fe951ea9f07a267079d2f",
+    "version": "3.8.11",
     "source": "vcpkg-overlays/libarchive"
   },
   "libplacebo": {
@@ -283,5 +283,11 @@
     "version": "1.3.1",
     "reviewed_at": "2026-11-01",
     "policy": "Retain 1.3.0 codec pins; add target-only OHOS build adaptation and private standard-library compatibility."
+  },
+  "libyuv": {
+    "version": "1989",
+    "commit": "8aca34a98df00659add505a4997f83c8475a19fb",
+    "url": "https://chromium.googlesource.com/libyuv/libyuv",
+    "source": "vcpkg baseline, jpeg feature"
   }
 }

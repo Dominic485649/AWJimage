@@ -1,4 +1,4 @@
-import { ScrollView, Palette } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 import { StudioTheme } from "studio_theme.slint";
 
 export struct DropRegion { x: length, y: length, width: length, height: length }
@@ -54,6 +54,10 @@ export struct ComboOption {
     enabled: bool,
 }
 
+export component SlidingHighlight inherits Rectangle {
+    animate x, y, width, height { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+}
+
 export component SoftComboBox inherits Rectangle {
     in property <[ComboOption]> model;
     in-out property <int> current-index;
@@ -84,13 +88,20 @@ export component SoftComboBox inherits Rectangle {
     property <int> popup-visible-items: root.max-visible-items > 0
         ? min(max(root.model.length, 1), root.max-visible-items)
         : max(root.model.length, 1);
-    property <length> popup-content-height: max(root.model.length, 1) * 36px + 8px;
     property <length> popup-height: root.popup-visible-items * 36px + 8px;
+    property <duration> popup-motion-duration: 280ms;
     out property <length> popup-scroll-y: 0px;
     property <bool> popup-upwards: touch.absolute-position.y + root.height + root.popup-gap + root.popup-height > root.viewport-height && touch.absolute-position.y >= root.popup-height + root.popup-gap;
     out property <bool> popup-open: false;
     property <bool> popup-opening: false;
     property <bool> popup-animate-open: false;
+    property <bool> popup-closing: false;
+    property <bool> popup-restore-focus: false;
+    property <bool> popup-recently-scrolled: false;
+    property <bool> popup-scrollbar-active: false;
+    out property <bool> popup-scrollbar-visible: root.popup-open
+        && (root.popup-recently-scrolled || root.popup-scrollbar-active);
+    property <bool> native-popup-open: popup.is-open;
     property <bool> popup-had-focus: false;
     out property <int> hover-index: -1;
     property <int> highlight-index: root.hover-index >= 0 ? root.hover-index : root.current-index;
@@ -114,35 +125,47 @@ export component SoftComboBox inherits Rectangle {
     }
 
     function open-popup() {
-        if (!root.enabled || root.model.length == 0) {
+        if (!root.enabled || root.model.length == 0 || root.popup-open) {
             return;
+        }
+        if (root.popup-closing) {
+            root.finish-popup();
         }
         root.hover-index = root.enabled-index(root.current-index, 1);
         root.popup-scroll-y = -max(0, min(root.hover-index, root.model.length - root.popup-visible-items)) * 36px;
-        root.popup-opening = false;
         root.popup-open = true;
         root.popup-animate-open = false;
+        root.popup-recently-scrolled = false;
+        root.popup-scrollbar-active = false;
         popup.show();
         root.popup-opening = true;
     }
 
-    function keep-highlight-visible(index: int) {
-        if (index * 36px < -root.popup-scroll-y) {
-            root.popup-scroll-y = -index * 36px;
-        } else if ((index + 1) * 36px > -root.popup-scroll-y + root.popup-visible-items * 36px) {
-            root.popup-scroll-y = -(index + 1 - root.popup-visible-items) * 36px;
+    function start-popup-close(restore-focus: bool) {
+        if (!root.popup-open) {
+            return;
         }
-    }
-
-    function finish-popup(restore-focus: bool) {
-        if (root.popup-open) {
-            root.popup-finished();
-        }
+        let needs-animation = root.popup-animate-open;
+        root.popup-restore-focus = restore-focus;
         root.popup-open = false;
         root.popup-opening = false;
         root.popup-animate-open = false;
+        root.popup-recently-scrolled = false;
+        root.popup-scrollbar-active = false;
+        root.popup-finished();
+        if (needs-animation) {
+            root.popup-closing = true;
+        } else {
+            root.finish-popup();
+        }
+    }
+
+    function finish-popup() {
+        root.popup-closing = false;
         root.popup-had-focus = false;
         root.hover-index = -1;
+        let restore-focus = root.popup-restore-focus;
+        root.popup-restore-focus = false;
         popup.close();
         if (restore-focus && root.enabled) {
             combo-focus.focus();
@@ -157,7 +180,7 @@ export component SoftComboBox inherits Rectangle {
         if (!root.defer-current-index) {
             root.current-index = index;
         }
-        root.finish-popup(true);
+        root.start-popup-close(true);
     }
 
     function select-closed(index: int, step: int) {
@@ -170,13 +193,10 @@ export component SoftComboBox inherits Rectangle {
         }
     }
 
-    open-animation-timer := Timer {
-        interval: 50ms;
-        running: root.popup-opening;
-        triggered => {
-            root.popup-animate-open = true;
-            root.popup-opening = false;
-        }
+    hide-scrollbar-timer := Timer {
+        interval: 3s;
+        running: root.popup-recently-scrolled;
+        triggered => { root.popup-recently-scrolled = false; }
     }
 
     min-width: 128px;
@@ -308,7 +328,11 @@ export component SoftComboBox inherits Rectangle {
     }
 
     changed close-generation => {
-        root.finish-popup(false);
+        root.start-popup-close(false);
+    }
+
+    changed native-popup-open => {
+        if (!root.native-popup-open) { root.start-popup-close(false); }
     }
 
     popup := PopupWindow {
@@ -316,44 +340,54 @@ export component SoftComboBox inherits Rectangle {
         y: root.popup-upwards ? -root.popup-height - root.popup-gap : root.height + root.popup-gap;
         width: root.width;
         height: root.popup-height;
-        close-policy: close-on-click-outside;
+        close-policy: animated-close-on-click-outside;
         forward-focus: popup-focus;
+
+        Timer {
+            interval: 0ms;
+            running: root.popup-opening;
+            triggered => {
+                // Initialize the collapsed geometry before setting the animation target.
+                if (root.popup-open && popup-container.height == 0px) {
+                    root.popup-animate-open = true;
+                }
+                root.popup-opening = false;
+            }
+        }
 
         popup-focus := FocusScope {
             width: parent.width;
             height: parent.height;
             init => {
                 self.focus();
-                root.popup-had-focus = true;
-                root.popup-open = true;
             }
             focus-changed-event => {
                 if (self.has-focus) {
                     root.popup-had-focus = true;
-                    root.popup-open = true;
                 } else if (root.popup-had-focus && root.popup-open) {
-                    root.finish-popup(false);
+                    root.start-popup-close(false);
                 }
             }
             key-pressed(event) => {
+                if (!root.popup-open) { return reject; }
                 if (event.text == Key.UpArrow) {
                     root.hover-index = root.enabled-index(root.bounded-highlight-index - 1, -1);
-                    root.keep-highlight-visible(root.hover-index);
+                    popup-list.ensure-row-visible(root.hover-index, ScrollBehavior.smooth);
                     return accept;
                 }
                 if (event.text == Key.DownArrow) {
                     root.hover-index = root.enabled-index(root.bounded-highlight-index + 1, 1);
-                    root.keep-highlight-visible(root.hover-index);
+                    popup-list.ensure-row-visible(root.hover-index, ScrollBehavior.smooth);
                     return accept;
                 }
                 if (event.text == Key.Home) {
                     root.hover-index = root.enabled-index(0, 1);
-                    root.keep-highlight-visible(root.hover-index);
+                    popup-list.ensure-row-visible(root.hover-index, ScrollBehavior.smooth);
                     return accept;
                 }
                 if (event.text == Key.End) {
                     root.hover-index = root.enabled-index(root.model.length - 1, -1);
-                    root.keep-highlight-visible(root.hover-index);
+                    popup-list.ensure-row-visible(root.hover-index, ScrollBehavior.smooth);
                     return accept;
                 }
                 if (event.text == Key.Return || event.text == " ") {
@@ -361,17 +395,21 @@ export component SoftComboBox inherits Rectangle {
                     return accept;
                 }
                 if (event.text == Key.Escape) {
-                    root.finish-popup(true);
+                    root.start-popup-close(true);
                     return accept;
                 }
                 return reject;
             }
 
             popup-container := Rectangle {
+                property <bool> close-complete: root.popup-closing && self.height <= 0px;
+                changed close-complete => {
+                    if (self.close-complete) { root.finish-popup(); }
+                }
                 width: parent.width;
                 height: root.popup-animate-open ? parent.height : 0px;
                 y: root.popup-upwards ? parent.height - popup-container.height : 0px;
-                animate height { duration: 260ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+                animate height { duration: root.popup-motion-duration; easing: cubic-bezier(0.16, 1, 0.3, 1); }
 
                 border-radius: 8px;
                 border-width: 1px;
@@ -379,38 +417,52 @@ export component SoftComboBox inherits Rectangle {
                 background: root.normal-background;
                 clip: true;
 
-                popup-list := ScrollView {
+                Rectangle {
+                    y: (root.popup-upwards ? parent.height - root.popup-height : 0px) + 4px;
                     width: parent.width;
-                    height: parent.height;
-                    viewport-width: self.width;
-                    viewport-height: root.popup-content-height;
-                    viewport-y <=> root.popup-scroll-y;
+                    height: root.popup-height - 8px;
+                    clip: true;
 
                     Rectangle {
-                        width: popup-list.width;
-                        height: root.popup-content-height;
-                        background: transparent;
-
-                        Rectangle {
+                        y: root.popup-scroll-y;
+                        width: parent.width;
+                        if root.model.length > 0: combo-option-highlight := SlidingHighlight {
                             x: 4px;
-                            y: 4px + root.bounded-highlight-index * 36px;
+                            y: root.bounded-highlight-index * 36px;
                             width: parent.width - 8px;
                             height: 36px;
                             border-radius: 6px;
                             background: root.model[root.bounded-highlight-index].enabled ? (root.bounded-highlight-index == root.current-index ? root.selected-background : root.hover-background) : transparent;
                             animate background { duration: 180ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
                         }
+                    }
 
-                        VerticalLayout {
-                            padding: 4px;
+                    popup-list := ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        content-width: self.visible-width;
+                        content-y <=> root.popup-scroll-y;
+                        horizontal-scrollbar-policy: always-off;
+                        vertical-scrollbar-policy: root.popup-scrollbar-visible ? as-needed : always-off;
+                        changed vertical-scrollbar-active => {
+                            root.popup-scrollbar-active = root.popup-open && self.vertical-scrollbar-active;
+                        }
+                        scrolled => {
+                            if (root.popup-open && root.model.length > root.popup-visible-items) {
+                                if (root.popup-recently-scrolled) { hide-scrollbar-timer.restart(); }
+                                root.popup-recently-scrolled = true;
+                            }
+                        }
+
                             for option[index] in root.model: Rectangle {
+                                width: popup-list.visible-width;
                                 height: 36px;
                                 border-radius: 6px;
                                 background: transparent;
 
                                 Text {
-                                    x: 10px;
-                                    width: parent.width - 20px;
+                                    x: 14px;
+                                    width: parent.width - 28px;
                                     text: option.text;
                                     color: !option.enabled ? root.disabled-text : (index == root.current-index ? root.selected-text : root.normal-text);
                                     font-size: 13px;
@@ -419,6 +471,7 @@ export component SoftComboBox inherits Rectangle {
                                 }
 
                                 item-touch := TouchArea {
+                                    enabled: root.popup-open;
                                     if !root.hover-help-text.is-empty && index == root.hover-help-option-index: Tooltip {
                                         text: @markdown("\{root.hover-help-text}");
                                     }
@@ -434,7 +487,6 @@ export component SoftComboBox inherits Rectangle {
                                     }
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -569,13 +621,8 @@ export component NavItem inherits Rectangle {
     in property <bool> selected;
     in property <int> tab-index: 0;
     in property <bool> enabled: true;
-    in property <brush> normal-background: transparent;
-    in property <brush> hover-background: #eef6ff;
-    in property <brush> selected-background: #0f7c8c;
     in property <color> normal-text: #334155;
-    in property <color> selected-text: #ffffff;
-    out property <bool> has-hover <=> touch.has-hover;
-    out property <bool> has-focus <=> nav-focus.has-focus;
+    in property <color> selected-text: #0f172a;
     callback clicked();
     callback navigate(string);
 
@@ -589,32 +636,17 @@ export component NavItem inherits Rectangle {
     accessible-item-selectable: true;
     accessible-item-selected: root.selected;
     accessible-action-default => { root.clicked(); }
-    border-radius: 6px;
-    background: root.selected ? root.selected-background : ((root.has-hover || root.has-focus) ? root.hover-background : root.normal-background);
-    animate background { duration: 150ms; easing: ease-out; }
-
-    // Dynamic vertical stripe on the left edge
-    Rectangle {
-        x: 8px;
-        y: (parent.height - (root.selected ? 20px : 0px)) / 2;
-        width: 4px;
-        height: root.selected ? 20px : 0px;
-        border-radius: 2px;
-        background: #ffffff;
-        animate height, y { duration: 180ms; easing: ease-out; }
-    }
-
     Rectangle {
         width: 0px;
         height: 0px;
         visible: false;
-        label-measure := Text { text: root.label; font-size: 16px; font-weight: 700; }
+        label-measure := Text { text: root.label; font-size: 16px; font-weight: 800; }
     }
     Text {
         text: root.label;
         color: root.selected ? root.selected-text : root.normal-text;
         font-size: 16px * min(1, (root.width - 32px) / max(1px, label-measure.preferred-width));
-        font-weight: 700;
+        font-weight: root.selected || nav-focus.has-focus ? 800 : 700;
         x: 16px;
         width: parent.width - 32px;
         horizontal-alignment: center;
@@ -653,14 +685,10 @@ export component MenuCheckBox inherits Rectangle {
     in property <bool> dark-mode: false;
     in-out property <bool> checked;
     out property <bool> has-focus <=> check-focus.has-focus;
+    out property <bool> has-hover <=> check-touch.has-hover;
     callback toggled();
 
     height: 32px;
-    border-radius: 4px;
-    border-width: 0px;
-    background: root.enabled && (check-touch.has-hover || root.has-focus)
-        ? StudioTheme.accent-soft(root.dark-mode) : transparent;
-    animate background { duration: 120ms; easing: ease-out; }
     forward-focus: check-focus;
     accessible-role: checkbox;
     accessible-label: root.text;
@@ -732,7 +760,8 @@ export component QueueMenuItem inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> danger: false;
     in property <bool> dark-mode: false;
-    out property <bool> has-focus <=> menu-focus.has-focus;
+    in-out property <bool> pointer-mode: false;
+    out property <bool> highlighted: root.enabled && ((root.pointer-mode && touch.has-hover) || (!root.pointer-mode && menu-focus.has-focus));
     callback clicked();
     callback navigate(string);
     callback dismiss();
@@ -743,9 +772,6 @@ export component QueueMenuItem inherits Rectangle {
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => { if (root.enabled) { root.clicked(); } }
-    border-radius: 6px;
-    background: root.enabled && (touch.has-hover || root.has-focus) ? (root.dark-mode ? #243248 : #e7f1ff) : transparent;
-    animate background { duration: 120ms; easing: ease-out; }
 
     Text {
         x: 10px;
@@ -773,6 +799,7 @@ export component QueueMenuItem inherits Rectangle {
         width: 0px;
         enabled: root.enabled;
         key-pressed(event) => {
+            root.pointer-mode = false;
             if (event.text == " " || event.text == Key.Return) {
                 root.clicked();
                 return accept;
@@ -786,16 +813,6 @@ export component QueueMenuItem inherits Rectangle {
         }
     }
 
-    if root.has-focus && root.enabled: Rectangle {
-        x: 2px;
-        y: 2px;
-        width: parent.width - 4px;
-        height: parent.height - 4px;
-        border-radius: 4px;
-        border-width: 2px;
-        border-color: #0d6efd;
-        background: transparent;
-    }
 }
 
 // 参数提示：控件右侧的说明文字。

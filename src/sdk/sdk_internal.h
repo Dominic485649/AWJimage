@@ -65,6 +65,8 @@ awj_status validate(const awj_context_options& options, const awj_frame_desc& de
 const uint8_t* row(const awj_plane& plane, uint32_t index) noexcept;
 awj_status native_encode(awj_context& context, const awj_frame& frame,
                          const awj_encode_options& options, awj_result& output);
+awj_status native_transcode_image(awj_context& context, uint32_t format, const uint8_t* data,
+    uint64_t size, bool assume_srgb, const awj_encode_options& options, awj_result& output);
 uint64_t native_capabilities() noexcept;
 using WireHeader = std::array<uint8_t, 160>;
 WireHeader encode_wire_header(const awj_frame_desc& desc, const Layout& shape);

@@ -5,7 +5,7 @@ import { SettingsPage } from "settings_page.slint";
 import { PresetEditor } from "preset_editor.slint";
 export { ShellConvertWindow } from "shell_convert_window.slint";
 import { Button, CheckBox, LineEdit, Palette, ScrollView, ListView, TextEdit } from "std-widgets.slint";
-import { DropRegion, TaskRow, LargeImageRow, UpdateHistoryRow, ChangelogBlockRow, ComboOption, SoftComboBox, SoftButton, NavItem, QueueMenuItem, MenuCheckBox, ParamHint } from "studio_components.slint";
+import { DropRegion, TaskRow, LargeImageRow, UpdateHistoryRow, ChangelogBlockRow, ComboOption, SoftComboBox, SoftButton, NavItem, QueueMenuItem, MenuCheckBox, ParamHint, SlidingHighlight } from "studio_components.slint";
 import { StudioTheme } from "studio_theme.slint";
 // 保持原 awj_studio.slint 的 C++ 公共类型名不变；组件实现已拆到独立文件。
 export { DropRegion, TaskRow, LargeImageRow, UpdateHistoryRow, ChangelogBlockRow, ComboOption }
@@ -225,8 +225,14 @@ export component AwjStudio inherits Window {
     in-out property <bool> combo-popup-open: false;
     in-out property <bool> queue-menu-visible: false;
     in-out property <bool> queue-menu-opening: false;
+    property <bool> queue-menu-pointer-mode: false;
+    property <bool> queue-menu-closing: false;
 
     in-out property <int> selected-page: 1;
+    property <int> page-order: root.selected-page == 1 ? 0 : root.selected-page == 0 ? 1 : root.selected-page == 4 ? 2 : 3;
+    property <int> previous-page-order: 0;
+    property <length> page-enter-offset: -24px;
+    property <bool> page-entered: false;
     property <bool> dark-mode: root.theme-index == 2 || (root.theme-index == 0 && root.system-dark-mode);
     property <bool> pending-theme-dark-mode: root.pending-theme-index == 2 || (root.pending-theme-index == 0 && root.system-dark-mode);
     property <color> pending-theme-page-bg: StudioTheme.nav-bg(root.pending-theme-dark-mode);
@@ -269,8 +275,7 @@ export component AwjStudio inherits Window {
     property <color> combo-border-hover: StudioTheme.combo-border-hover(root.dark-mode);
 
     public function open-queue-column-menu(x: length, y: length) {
-        root.queue-menu-opening = false;
-        queue-menu-popup.close();
+        root.close-queue-menu();
         root.queue-column-menu-x = clamp(x, 0px, max(0px, root.width - root.queue-column-menu-width - 10px));
         root.queue-column-menu-y = clamp(y, 0px, max(0px, root.height - root.queue-column-menu-height - 10px));
         root.queue-column-menu-origin-x = max(0px, x - root.queue-column-menu-x);
@@ -283,6 +288,7 @@ export component AwjStudio inherits Window {
 
     public function close-queue-menu() {
         root.queue-menu-opening = false;
+        root.queue-menu-closing = false;
         root.queue-menu-visible = false;
         root.queue-menu-index = -1;
         queue-menu-popup.close();
@@ -299,9 +305,18 @@ export component AwjStudio inherits Window {
             root.queue-menu-origin-y = max(0px, y - root.queue-menu-y);
             root.queue-menu-opening = false;
             root.queue-menu-visible = false;
+            root.queue-menu-pointer-mode = false;
+            root.queue-menu-closing = false;
             queue-menu-popup.show();
             root.queue-menu-opening = true;
         }
+    }
+
+    function activate-queue-menu-action(action: string) {
+        root.queue-menu-action(root.queue-menu-index, action);
+        root.queue-menu-opening = false;
+        root.queue-menu-visible = false;
+        root.queue-menu-closing = true;
     }
 
     callback browse-input();
@@ -381,6 +396,18 @@ export component AwjStudio inherits Window {
             : "";
     }
 
+    Timer {
+        interval: 0ms;
+        running: !root.page-entered;
+        triggered => { root.page-entered = true; }
+    }
+
+    changed page-order => {
+        root.page-enter-offset = root.page-order < root.previous-page-order ? -24px : 24px;
+        root.previous-page-order = root.page-order;
+        root.page-entered = false;
+    }
+
     changed selected-page => {
         if (root.selected-page == 2) {
             root.settings-page-opened();
@@ -447,6 +474,25 @@ export component AwjStudio inherits Window {
                 width: root.nav-width;
                 background: transparent;
 
+                nav-selection-highlight := SlidingHighlight {
+                    x: queue-nav.x;
+                    y: root.selected-page == 1 ? queue-nav.y :
+                       root.selected-page == 0 ? params-nav.y :
+                       root.selected-page == 4 ? changelog-nav.y : settings-nav.y;
+                    width: queue-nav.width;
+                    height: queue-nav.height;
+                    border-radius: 6px;
+                    background: root.dark-mode ? #188697 : #0f7c8c;
+                    Rectangle {
+                        x: 8px;
+                        y: (parent.height - self.height) / 2;
+                        width: 4px;
+                        height: 20px;
+                        border-radius: 2px;
+                        background: #ffffff;
+                    }
+                }
+
                 VerticalLayout {
                     padding: root.page-gap;
                     spacing: 10px;
@@ -481,6 +527,7 @@ export component AwjStudio inherits Window {
                                 height: parent.height;
                                 border-radius: 5px;
                                 background: version-touch.has-hover ? StudioTheme.accent-soft(root.dark-mode) : transparent;
+                                animate background { duration: 120ms; easing: ease-out; }
                                 accessible-role: button;
                                 accessible-label: @tr("当前版本 ") + root.current-version;
                                 accessible-action-default => { root.version-clicked(); }
@@ -519,9 +566,6 @@ export component AwjStudio inherits Window {
                         label: @tr("编码队列");
                         tab-index: 0;
                         selected: root.selected-page == 1;
-                        normal-background: transparent;
-                        hover-background: root.dark-mode ? #202b3a : #eef6ff;
-                        selected-background: root.dark-mode ? #188697 : #0f7c8c;
                         normal-text: StudioTheme.text-body(root.dark-mode);
                         selected-text: #ffffff;
                         clicked => { root.selected-page = 1; }
@@ -535,9 +579,6 @@ export component AwjStudio inherits Window {
                         label: @tr("参数设置");
                         tab-index: 1;
                         selected: root.selected-page == 0;
-                        normal-background: transparent;
-                        hover-background: root.dark-mode ? #202b3a : #eef6ff;
-                        selected-background: root.dark-mode ? #188697 : #0f7c8c;
                         normal-text: StudioTheme.text-body(root.dark-mode);
                         selected-text: #ffffff;
                         clicked => { root.selected-page = 0; }
@@ -553,9 +594,6 @@ export component AwjStudio inherits Window {
                         enabled: root.show-update-changelog;
                         tab-index: 2;
                         selected: root.selected-page == 4;
-                        normal-background: transparent;
-                        hover-background: root.dark-mode ? #202b3a : #eef6ff;
-                        selected-background: root.dark-mode ? #188697 : #0f7c8c;
                         normal-text: StudioTheme.text-body(root.dark-mode);
                         selected-text: #ffffff;
                         clicked => { root.selected-page = 4; }
@@ -571,9 +609,6 @@ export component AwjStudio inherits Window {
                         label: @tr("设置");
                         tab-index: 3;
                         selected: root.selected-page == 2;
-                        normal-background: transparent;
-                        hover-background: root.dark-mode ? #202b3a : #eef6ff;
-                        selected-background: root.dark-mode ? #188697 : #0f7c8c;
                         normal-text: StudioTheme.text-body(root.dark-mode);
                         selected-text: #ffffff;
                         clicked => { root.selected-page = 2; }
@@ -601,12 +636,20 @@ export component AwjStudio inherits Window {
                     background: transparent;
                     // Put the right/bottom panel strokes outside the client area.
                     // The native window owns those edges; the viewport owns its corners.
-                    Rectangle {
+                    page-content := Rectangle {
                         x: 0px;
-                        y: 0px;
+                        y: root.page-enter-offset;
                         width: parent.width + 1px;
                         height: parent.height + 1px;
                         background: transparent;
+                        states [
+                            entered when root.page-entered: {
+                                y: 0px;
+                                in {
+                                    animate y { duration: 250ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
+                                }
+                            }
+                        ]
 
                 if root.selected-page == 0 && root.parameter-preset-index != 1: ParameterPage {
     alpha-policy-index <=> root.alpha-policy-index;
@@ -1154,6 +1197,9 @@ export component AwjStudio inherits Window {
                     return reject;
                 }
                 queue-column-menu-surface := Rectangle {
+                    property <int> hovered-option: column-index-option.has-hover ? 0 : column-filename-option.has-hover ? 1 : column-dir-option.has-hover ? 2 : column-size-option.has-hover ? 3 : column-output-option.has-hover ? 4 : column-status-option.has-hover ? 5 : column-log-option.has-hover ? 6 : -1;
+                    property <int> focused-option: column-index-option.has-focus ? 0 : column-filename-option.has-focus ? 1 : column-dir-option.has-focus ? 2 : column-size-option.has-focus ? 3 : column-output-option.has-focus ? 4 : column-status-option.has-focus ? 5 : column-log-option.has-focus ? 6 : -1;
+                    property <int> highlighted-option: self.hovered-option >= 0 ? self.hovered-option : self.focused-option;
                     x: root.queue-column-menu-visible ? 0px : root.queue-column-menu-origin-x;
                     y: root.queue-column-menu-visible ? 0px : root.queue-column-menu-origin-y;
                     width: root.queue-column-menu-visible ? parent.width : 0px;
@@ -1166,17 +1212,25 @@ export component AwjStudio inherits Window {
                     accessible-role: list;
                     accessible-label: @tr("显示列");
                     animate x, y, width, height { duration: 220ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+                    if self.highlighted-option >= 0: column-menu-highlight := SlidingHighlight {
+                        x: 8px;
+                        y: 34px + parent.highlighted-option * 34px;
+                        width: max(0px, parent.width - 16px);
+                        height: 32px;
+                        border-radius: 4px;
+                        background: StudioTheme.accent-soft(root.dark-mode);
+                    }
                     VerticalLayout {
                         padding: 8px;
                         spacing: 2px;
                         Text { text: @tr("显示列"); color: root.text-body; font-size: 13px; font-weight: 600; height: 24px; vertical-alignment: center; }
                         column-index-option := MenuCheckBox { dark-mode: root.dark-mode; text: "#"; checked <=> root.queue-index-visible; }
-                        MenuCheckBox { dark-mode: root.dark-mode; text: @tr("文件名"); checked <=> root.queue-filename-visible; }
-                        MenuCheckBox { dark-mode: root.dark-mode; text: @tr("目录"); checked <=> root.queue-dir-visible; }
-                        MenuCheckBox { dark-mode: root.dark-mode; text: @tr("源文件大小"); checked <=> root.queue-size-visible; }
-                        MenuCheckBox { dark-mode: root.dark-mode; text: @tr("输出大小"); checked <=> root.queue-output-size-visible; }
-                        MenuCheckBox { dark-mode: root.dark-mode; text: @tr("状态"); checked <=> root.queue-status-visible; }
-                        MenuCheckBox { dark-mode: root.dark-mode; text: @tr("输出或日志"); checked <=> root.queue-log-visible; }
+                        column-filename-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("文件名"); checked <=> root.queue-filename-visible; }
+                        column-dir-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("目录"); checked <=> root.queue-dir-visible; }
+                        column-size-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("源文件大小"); checked <=> root.queue-size-visible; }
+                        column-output-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("输出大小"); checked <=> root.queue-output-size-visible; }
+                        column-status-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("状态"); checked <=> root.queue-status-visible; }
+                        column-log-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("输出或日志"); checked <=> root.queue-log-visible; }
                     }
                 }
             }
@@ -1188,7 +1242,32 @@ export component AwjStudio inherits Window {
             width: root.queue-menu-width;
             height: root.queue-menu-height;
             close-policy: close-on-click-outside;
-            forward-focus: open-folder-menu;
+            forward-focus: queue-menu-keys;
+
+            queue-menu-keys := FocusScope {
+                width: parent.width;
+                height: parent.height;
+                key-pressed(event) => {
+                    if (event.text == Key.Return || event.text == Key.Space) {
+                        return accept;
+                    }
+                    if (event.text == Key.Escape) {
+                        root.close-queue-menu();
+                        return accept;
+                    }
+                    if (event.text == Key.DownArrow || event.text == Key.Home) {
+                        root.queue-menu-pointer-mode = false;
+                        open-folder-menu.focus();
+                        return accept;
+                    }
+                    if (event.text == Key.UpArrow || event.text == Key.End) {
+                        root.queue-menu-pointer-mode = false;
+                        if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); }
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
 
             menu-open-timer := Timer {
                 interval: 20ms;
@@ -1199,80 +1278,98 @@ export component AwjStudio inherits Window {
                 }
             }
 
-            menu-close-timer := Timer {
+            Timer {
                 interval: 160ms;
-                running: false;
-                triggered => {
-                    root.queue-menu-opening = false;
-                    queue-menu-popup.close();
-                    self.stop();
-                }
+                running: root.queue-menu-closing;
+                triggered => { root.close-queue-menu(); }
             }
 
-            queue-menu-surface := Rectangle {
-                x: root.queue-menu-visible ? 0px : root.queue-menu-origin-x;
-                y: root.queue-menu-visible ? 0px : root.queue-menu-origin-y;
-                width: root.queue-menu-visible ? parent.width : 0px;
-                height: root.queue-menu-visible ? parent.height : 0px;
-                border-radius: 6px;
-                border-width: 1px;
-                border-color: root.panel-border;
-                background: root.panel-bg;
-                clip: true;
-                accessible-role: list;
-                accessible-label: @tr("队列操作");
-                animate x, y, width, height { duration: 220ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+            TouchArea {
+                // The popup can expand over the stationary cursor when clamped to an edge.
+                function enable-pointer-mode() {
+                    if (self.has-hover && (abs(self.mouse-x - root.queue-menu-origin-x) > 0.5px
+                        || abs(self.mouse-y - root.queue-menu-origin-y) > 0.5px)) {
+                        root.queue-menu-pointer-mode = true;
+                    }
+                }
+                changed mouse-x => { self.enable-pointer-mode(); }
+                changed mouse-y => { self.enable-pointer-mode(); }
 
-                VerticalLayout {
-                    padding: 6px;
-                    spacing: 2px;
-                    open-folder-menu := QueueMenuItem {
-                        dark-mode: root.dark-mode; text: @tr("打开所在位置"); enabled: root.queue-menu-valid;
-                        clicked => { root.queue-menu-action(root.queue-menu-index, "open-folder"); root.queue-menu-opening = false; root.queue-menu-visible = false; menu-close-timer.restart(); }
-                        navigate(action) => { if (action == "down") { open-image-menu.focus(); } if (action == "home" || action == "up") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable && !root.running) { remove-menu.focus(); } else { copy-menu.focus(); } } }
-                        dismiss => { root.queue-menu-opening = false; root.queue-menu-visible = false; queue-menu-popup.close(); }
+                queue-menu-surface := Rectangle {
+                    property <int> highlighted-option: open-folder-menu.highlighted ? 0 : open-image-menu.highlighted ? 1 : priority-menu.highlighted ? 2 : last-menu.highlighted ? 3 : move-up-menu.highlighted ? 4 : move-down-menu.highlighted ? 5 : copy-menu.highlighted ? 6 : remove-menu.highlighted ? 7 : -1;
+                    x: root.queue-menu-visible ? 0px : root.queue-menu-origin-x;
+                    y: root.queue-menu-visible ? 0px : root.queue-menu-origin-y;
+                    width: root.queue-menu-visible ? parent.width : 0px;
+                    height: root.queue-menu-visible ? parent.height : 0px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: root.panel-border;
+                    background: root.panel-bg;
+                    clip: true;
+                    accessible-role: list;
+                    accessible-label: @tr("队列操作");
+                    animate x, y, width, height { duration: 220ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+
+                    if self.highlighted-option >= 0: queue-menu-highlight := SlidingHighlight {
+                        x: 6px;
+                        y: 6px + parent.highlighted-option * 40px;
+                        width: max(0px, parent.width - 12px);
+                        height: 38px;
+                        border-radius: 6px;
+                        background: root.dark-mode ? #243248 : #e7f1ff;
                     }
-                    open-image-menu := QueueMenuItem {
-                        dark-mode: root.dark-mode; text: @tr("默认方式打开图片"); enabled: root.queue-menu-valid;
-                        clicked => { root.queue-menu-action(root.queue-menu-index, "open-image"); root.queue-menu-opening = false; root.queue-menu-visible = false; menu-close-timer.restart(); }
-                        navigate(action) => { if (action == "up" || action == "home") { open-folder-menu.focus(); } if (action == "down") { if (root.queue-menu-editable && !root.running) { priority-menu.focus(); } else { copy-menu.focus(); } } if (action == "end") { if (root.queue-menu-removable && !root.running) { remove-menu.focus(); } else { copy-menu.focus(); } } }
-                        dismiss => { root.queue-menu-opening = false; root.queue-menu-visible = false; queue-menu-popup.close(); }
-                    }
-                    priority-menu := QueueMenuItem {
-                        dark-mode: root.dark-mode; text: @tr("优先编码"); enabled: root.queue-menu-editable && !root.running;
-                        clicked => { root.queue-menu-action(root.queue-menu-index, "priority"); root.queue-menu-opening = false; root.queue-menu-visible = false; menu-close-timer.restart(); }
-                        navigate(action) => { if (action == "up") { open-image-menu.focus(); } if (action == "down") { last-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); } } }
-                        dismiss => { root.queue-menu-opening = false; root.queue-menu-visible = false; queue-menu-popup.close(); }
-                    }
-                    last-menu := QueueMenuItem {
-                        dark-mode: root.dark-mode; text: @tr("最后编码"); enabled: root.queue-menu-editable && !root.running;
-                        clicked => { root.queue-menu-action(root.queue-menu-index, "last"); root.queue-menu-opening = false; root.queue-menu-visible = false; menu-close-timer.restart(); }
-                        navigate(action) => { if (action == "up") { priority-menu.focus(); } if (action == "down") { move-up-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); } } }
-                        dismiss => { root.queue-menu-opening = false; root.queue-menu-visible = false; queue-menu-popup.close(); }
-                    }
-                    move-up-menu := QueueMenuItem {
-                        dark-mode: root.dark-mode; text: @tr("上移"); enabled: root.queue-menu-editable && !root.running;
-                        clicked => { root.queue-menu-action(root.queue-menu-index, "move-up"); root.queue-menu-opening = false; root.queue-menu-visible = false; menu-close-timer.restart(); }
-                        navigate(action) => { if (action == "up") { last-menu.focus(); } if (action == "down") { move-down-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); } } }
-                        dismiss => { root.queue-menu-opening = false; root.queue-menu-visible = false; queue-menu-popup.close(); }
-                    }
-                    move-down-menu := QueueMenuItem {
-                        dark-mode: root.dark-mode; text: @tr("下移"); enabled: root.queue-menu-editable && !root.running;
-                        clicked => { root.queue-menu-action(root.queue-menu-index, "move-down"); root.queue-menu-opening = false; root.queue-menu-visible = false; menu-close-timer.restart(); }
-                        navigate(action) => { if (action == "up") { move-up-menu.focus(); } if (action == "down") { copy-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); } } }
-                        dismiss => { root.queue-menu-opening = false; root.queue-menu-visible = false; queue-menu-popup.close(); }
-                    }
-                    copy-menu := QueueMenuItem {
-                        dark-mode: root.dark-mode; text: @tr("复制完整路径"); enabled: root.queue-menu-valid;
-                        clicked => { root.queue-menu-action(root.queue-menu-index, "copy-path"); root.queue-menu-opening = false; root.queue-menu-visible = false; menu-close-timer.restart(); }
-                        navigate(action) => { if (action == "up") { if (root.queue-menu-editable && !root.running) { move-down-menu.focus(); } else { open-image-menu.focus(); } } if (action == "down" || action == "end") { if (root.queue-menu-removable && !root.running) { remove-menu.focus(); } else { copy-menu.focus(); } } if (action == "home") { open-folder-menu.focus(); } }
-                        dismiss => { root.queue-menu-opening = false; root.queue-menu-visible = false; queue-menu-popup.close(); }
-                    }
-                    remove-menu := QueueMenuItem {
-                        dark-mode: root.dark-mode; text: @tr("从队列移除"); enabled: root.queue-menu-removable && !root.running; danger: true;
-                        clicked => { root.queue-menu-action(root.queue-menu-index, "remove"); root.queue-menu-opening = false; root.queue-menu-visible = false; menu-close-timer.restart(); }
-                        navigate(action) => { if (action == "up") { copy-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "down" || action == "end") { remove-menu.focus(); } }
-                        dismiss => { root.queue-menu-opening = false; root.queue-menu-visible = false; queue-menu-popup.close(); }
+
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 2px;
+                        open-folder-menu := QueueMenuItem {
+                            dark-mode: root.dark-mode; pointer-mode <=> root.queue-menu-pointer-mode; text: @tr("打开所在位置"); enabled: root.queue-menu-valid;
+                            clicked => { root.activate-queue-menu-action("open-folder"); }
+                            navigate(action) => { if (action == "down") { open-image-menu.focus(); } if (action == "home" || action == "up") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable && !root.running) { remove-menu.focus(); } else { copy-menu.focus(); } } }
+                            dismiss => { root.close-queue-menu(); }
+                        }
+                        open-image-menu := QueueMenuItem {
+                            dark-mode: root.dark-mode; pointer-mode <=> root.queue-menu-pointer-mode; text: @tr("默认方式打开图片"); enabled: root.queue-menu-valid;
+                            clicked => { root.activate-queue-menu-action("open-image"); }
+                            navigate(action) => { if (action == "up" || action == "home") { open-folder-menu.focus(); } if (action == "down") { if (root.queue-menu-editable && !root.running) { priority-menu.focus(); } else { copy-menu.focus(); } } if (action == "end") { if (root.queue-menu-removable && !root.running) { remove-menu.focus(); } else { copy-menu.focus(); } } }
+                            dismiss => { root.close-queue-menu(); }
+                        }
+                        priority-menu := QueueMenuItem {
+                            dark-mode: root.dark-mode; pointer-mode <=> root.queue-menu-pointer-mode; text: @tr("优先编码"); enabled: root.queue-menu-editable && !root.running;
+                            clicked => { root.activate-queue-menu-action("priority"); }
+                            navigate(action) => { if (action == "up") { open-image-menu.focus(); } if (action == "down") { last-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); } } }
+                            dismiss => { root.close-queue-menu(); }
+                        }
+                        last-menu := QueueMenuItem {
+                            dark-mode: root.dark-mode; pointer-mode <=> root.queue-menu-pointer-mode; text: @tr("最后编码"); enabled: root.queue-menu-editable && !root.running;
+                            clicked => { root.activate-queue-menu-action("last"); }
+                            navigate(action) => { if (action == "up") { priority-menu.focus(); } if (action == "down") { move-up-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); } } }
+                            dismiss => { root.close-queue-menu(); }
+                        }
+                        move-up-menu := QueueMenuItem {
+                            dark-mode: root.dark-mode; pointer-mode <=> root.queue-menu-pointer-mode; text: @tr("上移"); enabled: root.queue-menu-editable && !root.running;
+                            clicked => { root.activate-queue-menu-action("move-up"); }
+                            navigate(action) => { if (action == "up") { last-menu.focus(); } if (action == "down") { move-down-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); } } }
+                            dismiss => { root.close-queue-menu(); }
+                        }
+                        move-down-menu := QueueMenuItem {
+                            dark-mode: root.dark-mode; pointer-mode <=> root.queue-menu-pointer-mode; text: @tr("下移"); enabled: root.queue-menu-editable && !root.running;
+                            clicked => { root.activate-queue-menu-action("move-down"); }
+                            navigate(action) => { if (action == "up") { move-up-menu.focus(); } if (action == "down") { copy-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "end") { if (root.queue-menu-removable) { remove-menu.focus(); } else { copy-menu.focus(); } } }
+                            dismiss => { root.close-queue-menu(); }
+                        }
+                        copy-menu := QueueMenuItem {
+                            dark-mode: root.dark-mode; pointer-mode <=> root.queue-menu-pointer-mode; text: @tr("复制完整路径"); enabled: root.queue-menu-valid;
+                            clicked => { root.activate-queue-menu-action("copy-path"); }
+                            navigate(action) => { if (action == "up") { if (root.queue-menu-editable && !root.running) { move-down-menu.focus(); } else { open-image-menu.focus(); } } if (action == "down" || action == "end") { if (root.queue-menu-removable && !root.running) { remove-menu.focus(); } else { copy-menu.focus(); } } if (action == "home") { open-folder-menu.focus(); } }
+                            dismiss => { root.close-queue-menu(); }
+                        }
+                        remove-menu := QueueMenuItem {
+                            dark-mode: root.dark-mode; pointer-mode <=> root.queue-menu-pointer-mode; text: @tr("从队列移除"); enabled: root.queue-menu-removable && !root.running; danger: true;
+                            clicked => { root.activate-queue-menu-action("remove"); }
+                            navigate(action) => { if (action == "up") { copy-menu.focus(); } if (action == "home") { open-folder-menu.focus(); } if (action == "down" || action == "end") { remove-menu.focus(); } }
+                            dismiss => { root.close-queue-menu(); }
+                        }
                     }
                 }
             }

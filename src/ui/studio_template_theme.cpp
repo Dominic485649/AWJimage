@@ -54,8 +54,6 @@ FARPROC WINAPI optional_dwm_import(unsigned notification, PDelayLoadInfo info) {
 }
 extern "C" const PfnDliHook __pfnDliNotifyHook2 = optional_dwm_import;
 namespace awj::studio {
-bool windows_caption_effects_available() noexcept { return dwm_api().set_attribute != nullptr; }
-
 
 bool template_contains_token(std::string_view text, std::string_view token) {
   return text.find(token) != std::string_view::npos;

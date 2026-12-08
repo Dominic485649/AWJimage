@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0 - 2026-12-08
+
+### Interface
+
+- Slide the content into place on launch and when switching sidebar pages. It enters from above when moving up the sidebar and from below when moving down.
+- Pace interface animations and list scrolling with the display refresh rate. Windows uses Skia with Direct3D 12, and Linux uses Skia with Vulkan. Windows defaults to double-buffered VSync and offers an optional VRR presentation mode. Linux defaults to VSync, and software rendering follows the window's display.
+- Dropdowns open and close with matching transition durations, and their scrollbars stay visible for three seconds after scrolling and remain visible while hovered. The sidebar keeps the blue highlight for the current page.
+- Move highlights smoothly between items in the queue, dropdowns, and context menus. The queue item context menu opens with an empty selection and uses a blue fill for hover and keyboard navigation.
+
+### Dependencies
+
+- Pin AOM to commit d05298bb on upstream main and use the latest verified stable versions for dependencies with stable releases.
+
 ## 1.3.7 - 2026-11-13
 
 ### User presets
