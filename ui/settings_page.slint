@@ -107,9 +107,10 @@ export component SettingsPage inherits ScrollView {
                         close-generation: root.combo-close-generation;
                         popup-requested => { root.combo-popup-requested(); }
                         popup-finished => { root.combo-popup-finished(); }
-                        // 语言名一律用它自己的语言书写，所以这两项刻意不包 @tr()。
-                        model: [{ text: "中文", enabled: true }, { text: "English", enabled: true }, { text: @tr("系统默认"), enabled: true }];
-                        current-index <=> root.language-preference;
+                        // 配置值沿用 0 中文、1 English、2 系统默认，仅调整显示顺序。
+                        model: [{ text: @tr("系统默认"), enabled: true }, { text: "中文", enabled: true }, { text: "English", enabled: true }];
+                        current-index: root.language-preference == 2 ? 0 : root.language-preference + 1;
+                        defer-current-index: true;
                         horizontal-stretch: 1;
                         normal-background: root.combo-bg;
                         hover-background: root.combo-bg-hover;
@@ -123,7 +124,7 @@ export component SettingsPage inherits ScrollView {
                         selected-text: root.accent-strong;
                         // 与主题不同，语言必须回到 C++：字符串表和持久化都在那边。
                         selection-accepted(index, click-x, click-y) => {
-                            root.language-selection-requested(index);
+                            root.language-selection-requested(index == 0 ? 2 : index - 1);
                         }
                     }
                 }

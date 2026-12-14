@@ -234,6 +234,38 @@ float rgb_distance(const awj::ImageBuffer& a, const awj::ImageBuffer& b) {
   }
   return count ? total / static_cast<float>(count) : std::numeric_limits<float>::infinity();
 }
+// Check the encoded gains independently of our HDR decoder. If both paths
+// crush the same shadow values, a round trip can conceal an inflated gain.
+int check_xyb_shadow_gains(awj::NativeEncodeSettings settings) {
+  // Dark sRGB (16, 15, 10), with a small lift in the linear BT.2020 rendition.
+  auto hdr = fixture(203, {0.0057F, 0.0054F, 0.0037F}, 32, 24);
+  auto sdr = independent_sdr(hdr.width, hdr.height);
+  auto& pixels = sdr.image.planes[0].bytes;
+  for (std::size_t i = 0; i < pixels.size(); i += 4) {
+    pixels[i] = std::byte{16};
+    pixels[i + 1] = std::byte{15};
+    pixels[i + 2] = std::byte{10};
+  }
+  settings.gain_map_alternative = &sdr;
+  for (const auto mode : {awj::GainMapMode::auto16, awj::GainMapMode::auto4, awj::GainMapMode::auto_full}) {
+    settings.gain_map = mode;
+    auto encoded = awj::encode_hdr_jpeg(hdr, settings);
+    if (!encoded) return fail(encoded.error());
+    const auto& bytes = encoded->encoded.bytes;
+    auto parsed = awj::gain_map_detail::probe_jpeg(bytes, {});
+    if (!parsed || !*parsed || !(**parsed).xyb) return fail("Missing XYB shadow gain map.");
+    const auto& meta = (**parsed).xyb->metadata;
+    for (int c = 0; c < 3; ++c) {
+      if (meta.min_content_boost[c] < 0.5F || meta.max_content_boost[c] > 2.0F)
+        return fail("Near-unity shadow gain distorted by the XYB reference transform.");
+    }
+    auto base = awj::decode_jpeg_gain_map(bytes, {}, 1, awj::GainMapDecodeMode::sdr_only);
+    if (!base || !*base || rgb_distance((**base).image, sdr.image) > 2.0F)
+      return fail("XYB SDR decoding crushed near-black RGB values.");
+  }
+  return 0;
+}
+
 int check_existing_sdr_pair(awj::NativeEncodeSettings settings) {
   auto source = fixture(1000, {1, 1, 1}, 32, 24);
   auto alternative = independent_sdr(source.width, source.height);
@@ -380,6 +412,7 @@ int main() {
   auto xyb = settings;
   xyb.jpegli_xyb = true;
   if (const auto result = check_existing_sdr_pair(xyb)) return result;
+  if (const auto result = check_xyb_shadow_gains(xyb)) return result;
   for (const auto sampling : {awj::ChromaMode::auto_keep, awj::ChromaMode::yuv444,
                               awj::ChromaMode::yuv422, awj::ChromaMode::yuv420}) {
     xyb.chroma_mode = sampling;

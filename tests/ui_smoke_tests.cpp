@@ -1377,6 +1377,12 @@ int verify_parameter_matrix(const slint::ComponentHandle<AwjStudio>& app) {
               check("JPG 渐进级别", "JPG progressive level", Role::Combobox, format == 3) ||
               check("颜色表示", "Color representation", Role::Combobox, format == 0 || format == 2 || format == 3) ||
               check("HDR增益图", "HDR Gainmap", Role::Combobox, format == 0 || format == 2 || format == 3)) return 1;
+          if (format == 2) {
+            const auto lossless = find_one(app, language ? "Reversible transcoding" : "可逆转封装", Role::Text);
+            const auto depth = find_one(app, language ? "Source-based 10 / 12 / 16-bit" : "按源 10 / 12 / 16-bit", Role::Text);
+            if (!lossless || !depth || std::fabs(lossless->absolute_position().x - depth->absolute_position().x) > 1.0f)
+              return fail("JXL lossless JPG and bit depth hints must share the same left edge.");
+          }
           if ((format == 0 || format == 3) && verify_chroma_popup(app, format, page == 1, language == 1)) return 1;
           if (theme == 1 && format == 0) {
             for (const float width : {1220.0f, 1800.0f}) {
@@ -1577,6 +1583,32 @@ int verify_font_hover_stability() {
   if (const int result = verify_entrance()) return result;
   if (!app->get_popup_open() || slint::cbindgen_private::slint_testing_active_popup_count(&app->window().window_handle()) != 1)
     return fail("reopening during the font popup exit lost the active popup");
+  return 0;
+}
+
+int verify_language_options(const slint::ComponentHandle<AwjStudio>& app) {
+  app->set_selected_page(2);
+  app->on_language_selection_requested([weak = slint::ComponentWeakHandle(app)](int preference) {
+    if (auto window = weak.lock()) (*window)->set_language_preference(preference);
+  });
+  for (const bool english : {false, true}) {
+    slint::select_bundled_translation(english ? "en" : "");
+    app->set_language_index(english ? 1 : 0);
+    const auto combo = find_one(app, english ? "Language" : "语言", slint::language::AccessibleRole::Combobox);
+    if (!combo) return fail("Missing language selector.");
+    const std::string_view labels[]{english ? "System default" : "系统默认", "中文", "English"};
+    constexpr int preferences[]{2, 0, 1};
+    for (const int row : {1, 2, 0}) {
+      combo->invoke_accessible_default_action();
+      send_key(app, slint::platform::key_codes::Home);
+      for (int i = 0; i < row; ++i) send_key(app, slint::platform::key_codes::DownArrow);
+      send_key(app, slint::platform::key_codes::Return);
+      slint::private_api::testing::mock_elapsed_time(1);
+      const auto label = combo->accessible_value();
+      if (!label || std::string_view{*label} != labels[row] || app->get_language_preference() != preferences[row])
+        return fail("Language list order or saved preference changed.");
+    }
+  }
   return 0;
 }
 
@@ -3021,6 +3053,7 @@ int run_scale(const slint::ComponentHandle<AwjStudio>& app,
     app->set_selected_queue_index(0);
   }
   if (const int result = verify_parameter_matrix(app)) return result;
+  if (const int result = verify_language_options(app)) return result;
   if (const int result = verify_manual_update(app)) return result;
   if (const int result = verify_queue_option_layout(app)) return result;
   return verify_queue_column_resize(app);

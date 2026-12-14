@@ -97,9 +97,12 @@ awj::compat::expected<void, std::string> restore_srgb(
   Profile input{cmsOpenProfileFromMemTHR(context.get(), icc.data(), static_cast<cmsUInt32Number>(icc.size())), &cmsCloseProfile};
   Profile output{cmsCreate_sRGBProfileTHR(context.get()), &cmsCloseProfile};
   if (!input || !output) return awj::compat::unexpected{"无法打开 JPEG XYB 或 sRGB ICC。"};
+  // This profile decodes scaled XYB samples. Perceptual intent forces ICC v4
+  // black point compensation in LittleCMS, crushing shadows in the SDR base
+  // and inflating the per-channel gains seen by other JPEG viewers.
   std::unique_ptr<void, decltype(&cmsDeleteTransform)> transform{
       cmsCreateTransformTHR(context.get(), input.get(), TYPE_RGBA_8, output.get(), TYPE_RGBA_8,
-                            INTENT_PERCEPTUAL, cmsFLAGS_COPY_ALPHA | cmsFLAGS_NOOPTIMIZE), &cmsDeleteTransform};
+                            INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_COPY_ALPHA | cmsFLAGS_NOOPTIMIZE), &cmsDeleteTransform};
   if (!transform) return awj::compat::unexpected{"无法创建 JPEG XYB 到 sRGB 的色彩变换。"};
   auto& plane = image.planes.front();
   for (std::size_t y = 0; y < image.height; ++y) {

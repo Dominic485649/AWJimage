@@ -79,9 +79,25 @@ $GeneratorNodes = @($BuilderAst.FindAll({
         $Node.Clauses[0].Item1.Extent.Text -ceq '$Generator -eq ''Ninja'''
 }, $true))
 if ($GeneratorNodes.Count -ne 1) { throw 'Windows 构建缺少唯一的 Ninja/VS 参数边界。' }
-$Generator='Ninja'; $CompilerDirectory=''; $ConfigureArgs=@(); $Rejected=$false
-try { . ([scriptblock]::Create($GeneratorNodes[0].Extent.Text)) } catch { $Rejected=$true }
-if (-not $Rejected) { throw 'Ninja 必须显式指定编译器。' }
+# 自动发现和手动选择都会先得到已验证的 MSVC 工具链。
+$Msvc = @{
+    compiler='C:/Visual Studio/bin/cl.exe'; linker='C:/Visual Studio/bin/link.exe'
+    archive='C:/Visual Studio/bin/lib.exe'; resource='C:/Windows Kits/bin/rc.exe'
+}
+$Generator='Ninja'; $CompilerDirectory=''; $ConfigureArgs=@()
+. ([scriptblock]::Create($GeneratorNodes[0].Extent.Text))
+$ExpectedTools = @{
+    C_COMPILER=$Msvc.compiler; CXX_COMPILER=$Msvc.compiler
+    LINKER=$Msvc.linker; AR=$Msvc.archive
+    RC_COMPILER=$Msvc.resource; RC_COMPILER_INIT=$Msvc.resource
+}
+foreach ($Key in $ExpectedTools.Keys) {
+    $Prefix = "-DCMAKE_$Key="
+    $Values = @($ConfigureArgs | Where-Object { $_.StartsWith($Prefix) })
+    if ($Values.Count -ne 1 -or $Values[0] -cne ($Prefix + $ExpectedTools[$Key])) {
+        throw "Ninja 未正确传入 MSVC 工具路径 CMAKE_$Key"
+    }
+}
 $Generator='Visual Studio 18 2026'; $CompilerDirectory=''; $ConfigureArgs=@()
 . ([scriptblock]::Create($GeneratorNodes[0].Extent.Text))
 if ($ConfigureArgs.Count -ne 2 -or $ConfigureArgs[0] -cne '-A' -or $ConfigureArgs[1] -cne 'x64') { throw 'VS 架构参数改变。' }

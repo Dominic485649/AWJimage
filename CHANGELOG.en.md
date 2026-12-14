@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.1 - 2026-12-14
+
+### HDR images
+
+- Fixed blue and green patches in shadows that some viewers showed when opening XYB JPGs with HDR gain maps. If you see these patches in a file converted with 1.5.0, convert it again from the original image.
+
+### Interface
+
+- Moved “System default” to the top of the language list. Your current selection stays the same.
+- Aligned the description for lossless JPG conversion with the other options in JXL settings.
+
 ## 1.5.0 - 2026-12-14
 
 ### HDR images
