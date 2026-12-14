@@ -1,82 +1,82 @@
 {
   "schema": 2,
-  "sequence": 28,
+  "sequence": 29,
   "key_id": "release-2026",
-  "issued_at": "2026-12-14T13:14:21Z",
+  "issued_at": "2026-12-14T17:07:19Z",
   "expires_at": "2027-02-18T16:47:02Z",
   "entries": [
     {
-      "version": "1.5.0",
+      "version": "1.5.1",
       "channel": "stable",
-      "published_at": "2026-12-14T13:14:21Z",
-      "release_url": "https://github.com/Dominic485649/AWJimage/releases/tag/1.5.0",
+      "published_at": "2026-12-14T17:07:19Z",
+      "release_url": "https://github.com/Dominic485649/AWJimage/releases/tag/1.5.1",
       "minimum_updater_version": "1.0.13",
       "revoked": false,
       "assets": {
         "windows_x64_archive": {
           "archive": {
-            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Win.7z",
-            "size": 16646348,
-            "sha256": "f283f886fdbfc1e8f6fb94e826625cfe8ae13a094708c38b159b4b957b42e646"
+            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Win.7z",
+            "size": 16643150,
+            "sha256": "feee0f3397db3aa761e6dbf631ee025e635d39c71a2afaad1243b6a5e104e2a2"
           },
           "members": [
             {
               "path": "AWJ.com",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Win.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Win.7z",
               "size": 23695872,
-              "sha256": "ff8e053a86d35cf988c37ce615e2b1ad98003070a7b26c39d0c35678064b7ab2"
+              "sha256": "97aee64c9ceedaea208a9a33615da768f873187428699171910750b5b65c1917"
             },
             {
               "path": "AWJ.exe",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Win.7z",
-              "size": 30408704,
-              "sha256": "16a4431982c55d1515f5db20041fa087a8e48d7e0d3026b4d1c4b57e841e9f79"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Win.7z",
+              "size": 30417920,
+              "sha256": "a0facd1664960d7ad6aaf86d8b61de9224a1a99794b0371f2208c969592d3d13"
             },
             {
               "path": "LICENSE",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Win.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Win.7z",
               "size": 35184,
               "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75"
             },
             {
               "path": "NOTICE.txt",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Win.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Win.7z",
               "size": 198775,
-              "sha256": "c8b650f234ba3192b02df06a99b1f48e14b4d9b18b128f6c65b64b06a98c279d"
+              "sha256": "7b361fef4a4368091bb16ada99351494800a8223a55c5575aad03ba155828738"
             }
           ]
         },
         "linux_x64_archive": {
           "archive": {
-            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Linux.7z",
-            "size": 21412729,
-            "sha256": "9fa285bd3b21101d0b9799860ab89d861a8583ab4185014246102f7e8e7ea5a7"
+            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Linux.7z",
+            "size": 21410027,
+            "sha256": "ab75d9eea939fd343e0e0b9e12d2e7d76e5b997d1bcaa6e8ee18b02622f0303b"
           },
           "members": [
             {
               "path": "AWJ",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Linux.7z",
-              "size": 76392904,
-              "sha256": "198d3f1fce745055e34abecf3c9b128a92e8f049e9456207d35d5f9705e93ec6"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Linux.7z",
+              "size": 76396488,
+              "sha256": "0b7ffb8609513e24a47824c63380753b61c9dc0b37a8457663f44c85ecb8fd8e"
             },
             {
               "path": "LICENSE",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Linux.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Linux.7z",
               "size": 35184,
               "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75"
             },
             {
               "path": "NOTICE.txt",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.0/AWJ_Linux.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.1/AWJ_Linux.7z",
               "size": 197118,
-              "sha256": "9b9be688e5380935f6f48d88aaf32f0e7bae29c69479fdb04f250b16524079a8"
+              "sha256": "a12c1f17b45533252782c4260accd9912567f74a5e048ed15935821ce0111704"
             }
           ]
         }
       },
       "changelog": {
-        "zh-CN": "### HDR 图片\n\n- 修复了打开 XYB 后部分 HDR 图片无法保存为 JPG 的问题。新生成的 XYB JPG 会写入对应的 ICC 配置，重新导入时也能识别。\n- JPG、AVIF 和 JXL 都能选择增益图大小。默认占主图像素数的 1/16，也可以选 1/4 或全尺寸。单层 HDR 转 JPG 会自动生成 SDR 底图，转 AVIF 或 JXL 默认保留单层。\n- 关闭增益图后，JPG 优先使用原图的 SDR 版本，AVIF 和 JXL 优先保留 HDR。\n\n### 参数设置\n\n- 在“颜色表示”里选择 JPG 的 YUV 或 XYB、JXL 的 XYB 或 RGB(A)，也可以跟随源图。位深下拉框只显示当前格式支持的选项。\n- 质量和视觉质量改用正整数。输入 1 就是质量 1，超过 100 按 100 处理。参数旁补充了适用场景和默认值。\n- 界面和命令行默认跟随系统语言，中文系统显示中文，其他系统显示英文。\n\n### 命令行与预设\n\n- 用 `-h` 查看常用选项，`--help-all` 查看全部参数和示例。新增单帧 scRGB 输入和输出，可直接传递线性 RGBA FP16 数据。\n- **升级前请检查脚本和预设。** 颜色、采样和增益图统一使用 `--color`、`--chroma` 和 `--gainmap`。命令行遇到已移除的选项会报错，加载旧预设时会清理无法识别的参数及其值。\n- 新建日志和 CSV 使用不带 BOM 的 UTF-8，旧版报告仍可识别。",
-        "en": "### HDR images\n\n- Fixed a failure when saving HDR images as JPG with XYB enabled. AWJ now embeds the XYB ICC profile and recognizes it when you reopen the file.\n- Choose a gain map with 1/16 of the main image's pixel count (the default), 1/4, or the full resolution. For a single HDR input, JPG gets an SDR base and a gain map. AVIF and JXL keep a single HDR image by default.\n- With gain maps off, JPG uses the original SDR rendition when available. AVIF and JXL prefer HDR.\n\n### Settings\n\n- Choose YUV or XYB for JPG and XYB or RGB(A) for JXL under Color representation, or follow the source. The bit depth list shows only the choices available for the format.\n- Quality and visual quality take positive integers. A value of 1 now stays at 1. Values above 100 are capped at 100. Inline hints explain defaults and when to change them.\n- The desktop app and CLI follow the system language by default, using Chinese on Chinese systems and English elsewhere.\n\n### Command line and presets\n\n- Use `-h` for common options and `--help-all` for the full reference and examples. Pipe a single scRGB frame in or out as linear RGBA FP16.\n- **Check scripts and back up presets before upgrading.** Use `--color`, `--chroma` and `--gainmap` for color, subsampling and gain maps. Removed options now fail on the command line. Loading an old preset drops unrecognized arguments and their values.\n- New logs and CSV reports use UTF-8 without a BOM. AWJ still recognizes reports from earlier versions."
+        "zh-CN": "### HDR 图片\n\n- 修复了用 XYB 保存带 HDR 增益图的 JPG 时，暗部在部分查看器中出现蓝绿色斑块的问题。如果用 1.5.0 转出的 JPG 已经偏色，请从原图重新转换。\n\n### 界面\n\n- 将“系统默认”移到语言列表首位，保留已选的语言。\n- 将 JXL 参数页中“JPG无损转换”的说明与其他选项对齐。",
+        "en": "### HDR images\n\n- Fixed blue and green patches in shadows that some viewers showed when opening XYB JPGs with HDR gain maps. If you see these patches in a file converted with 1.5.0, convert it again from the original image.\n\n### Interface\n\n- Moved “System default” to the top of the language list. Your current selection stays the same.\n- Aligned the description for lossless JPG conversion with the other options in JXL settings."
       }
     }
   ]
