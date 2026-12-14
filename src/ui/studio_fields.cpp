@@ -53,7 +53,6 @@ awj::compat::expected<int, std::string> parse_int_field(std::string text,
 }
 
 awj::compat::expected<int, std::string> parse_quality_field(std::string text) {
-  text = trim_copy(std::move(text));
   if (text.empty()) {
     return awj::compat::unexpected{"质量不能为空。"};
   }
@@ -75,7 +74,10 @@ awj::compat::expected<std::optional<int>, std::string> parse_optional_int_field(
 
 awj::compat::expected<std::optional<int>, std::string> parse_visual_quality_field(
     std::string text) {
-  return parse_optional_int_field(std::move(text), "视觉质量", 1, 100);
+  if (text.empty()) return std::optional<int>{};
+  auto value = parse_quality_field(std::move(text));
+  if (!value) return awj::compat::unexpected{value.error()};
+  return std::optional<int>{*value};
 }
 
 awj::compat::expected<int, std::string> parse_jobs_field(std::string text) {

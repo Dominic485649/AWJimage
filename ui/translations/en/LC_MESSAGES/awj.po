@@ -123,9 +123,6 @@ msgstr "Auto/thread count"
 msgid "留空 = 自动"
 msgstr "Empty = automatic"
 
-msgid "核心多时预留 4 个"
-msgstr "reserves 4 on many-core CPUs"
-
 msgid "填数字即为总线程上限。自动策略给桌面和 UI 留余量：逻辑核心 ≥12 预留 4 个，5-11 预留 2 个，2-4 预留 1 个，单核仍用 1 个。"
 msgstr "A number sets the total thread budget. The automatic policy leaves headroom for the desktop and the UI: 4 threads held back at ≥12 logical cores, 2 at 5-11, 1 at 2-4, and a single core still uses 1."
 
@@ -140,9 +137,6 @@ msgstr "e.g. 4 (in GiB)"
 
 msgid "min(总内存 80%, 可用 50%)"
 msgstr "min(80% of total, 50% of free)"
-
-msgid "填数字即为工作集准入预算，单位 GiB，并非进程内存硬上限。设置页的“解除工作集内存预算”优先于自动或手动预算，仅当前会话生效，保留手动值。"
-msgstr "A number sets the working-set admission budget in GiB, not a hard process-memory cap. In Settings, lifting the working-set budget overrides automatic or manual budgets for this session only and keeps the manual value."
 
 msgid "当前会话已解除预算"
 msgstr "Budget lifted for this session"
@@ -243,9 +237,6 @@ msgstr "Sources at ≤10-bit are lifted to 10-bit, sources at ≥12-bit are capp
 msgid "色度采样"
 msgstr "Chroma subsampling"
 
-msgid "自动 = 跟随源"
-msgstr "Auto follows the source"
-
 msgid "JPG 支持 444 / 422 / 420；自动保留源 420 / 422 / 444，RGB / RGBA、灰度与未知源使用三分量 444；不支持 400。"
 msgstr "JPG supports 444 / 422 / 420. Auto retains source 420 / 422 / 444; RGB / RGBA, grayscale and unknown sources use three-component 444. 400 is not supported."
 
@@ -272,6 +263,12 @@ msgstr "Optimize Huffman tables"
 
 msgid "启用 XYB"
 msgstr "Enable XYB"
+
+msgid "仅限单层 JPG"
+msgstr "Single-layer JPG only"
+
+msgid "XYB 需要 ICC 色彩管理。部分查看器无法还原双层 JPG 的 HDR。"
+msgstr "XYB requires ICC color management. Some viewers cannot restore HDR from dual-layer JPGs."
 
 msgid "透明通道"
 msgstr "Alpha channel"
@@ -867,3 +864,132 @@ msgstr "AWJ GitHub repository: "
 
 msgid "问题反馈/Q群交流："
 msgstr "Feedback / QQ group: "
+
+msgid "系统默认"
+msgstr "System default"
+
+msgid "HDR增益图"
+msgstr "HDR Gainmap"
+
+msgid "自动 · 1/16"
+msgstr "Auto · 1/16"
+
+msgid "自动 · 1/4"
+msgstr "Auto · 1/4"
+
+msgid "自动 · 全尺寸"
+msgstr "Auto · Full size"
+
+msgid "强制 · 1/16"
+msgstr "Force · 1/16"
+
+msgid "强制 · 1/4"
+msgstr "Force · 1/4"
+
+msgid "强制 · 全尺寸"
+msgstr "Force · Full size"
+
+msgid "默认 XYB"
+msgstr "Default XYB"
+
+msgid "建议选择10bit"
+msgstr "10bit recommended"
+
+msgid "留空=自动"
+msgstr "Blank = auto"
+
+msgid "自动 · 1/16 为默认值"
+msgstr "Default Auto · 1/16"
+
+msgid "AWJ 针对 AVIF 做了大量实测与调参，压缩率高，代价是编码较慢。如果设备打不开 AVIF，建议优先更新看图软件。WebP 编码快、兼容性好，适合作为第二选择，但只有 8-bit。JXL 更现代，能无损转封装 JPEG 并支持 HDR，压缩率通常略逊于 AVIF。"
+msgstr "AWJ is tuned for high AVIF compression at the cost of slower encoding. If a device cannot open AVIF, try updating its image viewer first. WebP is fast and widely supported, but limited to 8 bits. JXL supports HDR and reversible JPEG transcoding. It typically compresses slightly less than AVIF."
+
+msgid "1–100，越大质量越高。100 为无损"
+msgstr "1–100, higher is better. 100 is lossless"
+
+msgid "1–100，越大质量越高。JPG 始终有损"
+msgstr "1–100, higher is better. JPG is always lossy"
+
+msgid "1–100，越大质量越高。RGB(A) 在 100 时无损"
+msgstr "1–100, higher is better. RGB(A) is lossless at 100"
+
+msgid "质量越高，文件通常越大。不同格式的质量刻度不能直接比较。建议从各自的默认值开始，AVIF 70、WebP 95、JXL 85、JPG 90、PNG 100。"
+msgstr "Higher quality usually produces larger files. Quality scales vary by format. Start with the defaults of AVIF 70, WebP 95, JXL 85, JPG 90 and PNG 100."
+
+msgid "默认值兼顾编码时间和文件大小。同一质量下，调低速度通常能减小文件，批量转换时可调高速度以节省时间。"
+msgstr "The default balances encoding time and file size. At the same quality, a lower speed usually saves space. Raise it to finish batches faster."
+
+msgid "填写所有任务共用的线程上限。自动模式会为其他程序预留线程，12 个及以上逻辑核心预留 4 个，5–11 个预留 2 个，2–4 个预留 1 个。"
+msgstr "Set the thread limit shared by all tasks. Auto reserves 4 threads on systems with 12 or more logical CPUs, 2 on systems with 5–11, and 1 on systems with 2–4."
+
+msgid "缩放使用 Spline36。手动模式可组合宽、高、长边、短边和比例。固定模式下，填写尺寸会等比缩放并居中补边，只填比例则按比例缩放。"
+msgstr "Resizing uses Spline36. Manual modes can combine width, height, long edge, short edge and percentage. Fixed dimensions preserve the aspect ratio and center the image with padding. A percentage alone scales the image proportionally."
+
+msgid "自动按源图精度选择 10、12 或 16bit，16bit 源图保留 16bit。手动选择较低位深会减少可用的色阶。"
+msgstr "Auto selects 10, 12 or 16 bits and preserves 16-bit sources at 16 bits. A lower bit depth reduces the number of color levels."
+
+msgid "自动按源图精度选择 10 或 12bit。10bit 有助于减少渐变色带，需要兼容较旧设备时可选 8bit。"
+msgstr "Auto selects 10 or 12 bits based on source precision. 10bit helps reduce banding in gradients. Choose 8bit for older devices."
+
+msgid "YUV 可调整色度采样。RGB(A) 保留完整的颜色分辨率，适合文字和细线。"
+msgstr "YUV supports adjustable chroma sampling. RGB(A) retains full color resolution for text and fine lines."
+
+msgid "YUV 兼容性好。XYB 按人眼对颜色的敏感度分配精度，查看时需要软件支持 ICC 色彩管理。"
+msgstr "YUV is widely supported. XYB allocates precision by visual sensitivity and requires a viewer with ICC color management."
+
+msgid "XYB 适合压缩照片。RGB(A) 直接编码颜色通道，适合需要无损保存的图像。"
+msgstr "XYB works well for photos. RGB(A) encodes the color channels directly and is useful for lossless storage."
+
+msgid "选择“跟随源”时，若源图的颜色表示不受支持，则使用默认值。"
+msgstr "Follow source uses the default if the source representation is unsupported."
+
+msgid "444 保留完整色彩细节，适合文字和截图。422 将水平色度分辨率减半，420 将水平和垂直色度分辨率都减半，适合照片。灰度源自动使用 420，U 和 V 均为中性值。"
+msgstr "444 keeps full color detail for text and screenshots. 422 halves horizontal chroma resolution. 420 halves it in both directions and works well for photos. Grayscale sources use 420 with neutral U and V on Auto."
+
+msgid "400 输出灰度图，可保留透明通道。"
+msgstr "400 outputs grayscale and can retain transparency."
+
+msgid "自动为 HDR 输入生成 SDR 底图和增益图。关闭后只输出 SDR。强制模式遇到纯 SDR 输入会报错。"
+msgstr "Auto creates an SDR base and a gain map from HDR input. Off outputs SDR only. Force rejects SDR-only input."
+
+msgid "自动保留源图已有的 HDR 和 SDR 两种呈现。关闭后优先保留 HDR。强制模式为单层 HDR 补充 SDR，纯 SDR 输入会报错。"
+msgstr "Auto keeps both HDR and SDR when present. Off favors HDR. Force adds an SDR rendition to single-layer HDR and rejects SDR-only input."
+
+msgid "可逆转封装"
+msgstr "Reversible transcoding"
+
+msgid "位深选择 8bit 并保留元数据时，符合条件的 JPG 可直接转为 JXL，之后可还原原始 JPG 文件。"
+msgstr "Choose 8bit and keep metadata to transcode eligible JPG files to JXL. The original JPG file can then be recovered."
+
+msgid "逐步显示图像"
+msgstr "Progressive display"
+
+msgid "加载时先显示整张预览，再逐步补充细节。选择“更细”可增加显示阶段。"
+msgstr "Show a preview of the full image first, then add detail as it loads. The finer setting adds more stages."
+
+msgid "减小文件体积"
+msgstr "Smaller files"
+
+msgid "根据图像内容优化编码表，通常能减小文件，不改变画质。"
+msgstr "Optimize the coding tables for this image to save space without changing image quality."
+
+msgid "自动保留源采样"
+msgstr "Auto keeps source sampling"
+
+msgid "自动仅降低 B 分量的分辨率"
+msgstr "Auto reduces B resolution only"
+
+msgid "RGB(A) 使用 444"
+msgstr "RGB(A) uses 444"
+
+msgid "每个像素都保留完整的颜色信息。可切换到 YUV 选择其他采样方式。"
+msgstr "Every pixel retains full color detail. Switch to YUV to choose another sampling mode."
+
+msgid "自动模式根据可用内存安排并行任务。手动输入以 GiB 为单位，实际内存占用可能超过预算。设置中解除预算只对当前会话生效。"
+msgstr "Auto schedules tasks based on available memory. Enter a budget in GiB to set it manually. Actual memory use can exceed the budget. Lifting the budget in Settings affects only this session."
+
+msgid "1/16 表示宽高各为主图的 1/4。较大的增益图通常能保留更多局部细节，也会增大文件。"
+msgstr "At 1/16, each dimension is a quarter of the main image. Larger maps usually preserve more local detail and increase file size."
+
+msgid "选择 444 可保留三个分量的完整分辨率，文件通常更大。"
+msgstr "Choose 444 to keep all three components at full resolution, usually at a larger file size."

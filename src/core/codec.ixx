@@ -26,12 +26,12 @@ export namespace awj {
 
 namespace fs = std::filesystem;
 
-// Match avifenc --yuv auto; source sampling is separate from Identity RGB.
+// Automatic chroma follows the original sampling. Gray uses neutral 4:2:0.
 constexpr ChromaMode avif_auto_chroma(PixelFormat source_format) noexcept {
   switch (source_format) {
     case PixelFormat::yuv420: return ChromaMode::yuv420;
     case PixelFormat::yuv422: return ChromaMode::yuv422;
-    case PixelFormat::gray: return ChromaMode::yuv400;
+    case PixelFormat::gray: return ChromaMode::yuv420;
     default: return ChromaMode::yuv444;
   }
 }
@@ -44,15 +44,15 @@ ChromaMode jpeg_auto_chroma(const ImageBuffer& image) noexcept {
   switch (source_format) {
     case PixelFormat::yuv420: return ChromaMode::yuv420;
     case PixelFormat::yuv422: return ChromaMode::yuv422;
-    // JPEG has no explicit 400 mode here; gray auto uses three-component 444.
+    case PixelFormat::gray: return ChromaMode::yuv420;
     default: return ChromaMode::yuv444;
   }
 }
 
-GainMapDecodeMode gain_map_mode_for_output(OutputFormat format, JpegHdrMode jpeg_mode) noexcept {
-  if (format == OutputFormat::webp || (format == OutputFormat::jpgli && jpeg_mode == JpegHdrMode::sdr))
+GainMapDecodeMode gain_map_mode_for_output(OutputFormat format, GainMapMode jpeg_mode) noexcept {
+  if (format == OutputFormat::webp || (format == OutputFormat::jpg && jpeg_mode == GainMapMode::off))
     return GainMapDecodeMode::sdr_only;
-  return format == OutputFormat::png ? GainMapDecodeMode::hdr_only : GainMapDecodeMode::preserve_both;
+  return format == OutputFormat::png || jpeg_mode == GainMapMode::off ? GainMapDecodeMode::hdr_only : GainMapDecodeMode::preserve_both;
 }
 
 int rendition_reference_depth(const ImageBuffer& image) noexcept {
@@ -77,7 +77,7 @@ awj::compat::expected<int, std::string> resolve_rendition_bit_depth(
       : format == OutputFormat::jxl ? jxl_auto_bit_depth(rendition_reference_depth(image))
       : format == OutputFormat::png ? (hdr ? 16 : 8) : 8);
   const bool supported = format == OutputFormat::avif ? depth == 8 || depth == 10 || depth == 12
-      : format == OutputFormat::jxl ? depth == 8 || depth == 10 || depth == 12 || depth == 16
+      : format == OutputFormat::jxl ? depth == 8 || depth == 10 || depth == 12 || depth == 14 || depth == 16
       : format == OutputFormat::png ? depth == 8 || depth == 16 : depth == 8;
   if (!supported) return awj::compat::unexpected{"目标格式不支持所请求的位深，不能静默忽略或降级。"};
   return depth;
@@ -264,13 +264,13 @@ struct NativeEncodeSettings {
   std::optional<int> bit_depth{};
   bool bit_depth_explicit{};
   ChromaMode chroma_mode{ChromaMode::auto_keep};
-  AvifColorRepresentation avif_color_representation{
-      AvifColorRepresentation::yuv};
+  ColorRepresentation color_representation{
+      ColorRepresentation::yuv};
   AvifEncoderMode avif_encoder{AvifEncoderMode::automatic};
   AlphaModePolicy alpha_policy{AlphaModePolicy::automatic};
   ChromaMode requested_chroma_mode{ChromaMode::auto_keep};
-  AvifColorRepresentation requested_avif_color_representation{
-      AvifColorRepresentation::yuv};
+  ColorRepresentation requested_color_representation{
+      ColorRepresentation::yuv};
   AvifEncoderMode requested_avif_encoder{AvifEncoderMode::automatic};
   AlphaModePolicy requested_alpha_policy{AlphaModePolicy::automatic};
   std::optional<int> requested_bit_depth{};
@@ -313,6 +313,7 @@ struct NativeEncodeSettings {
   int jpegli_progressive_level{2};
   bool jpegli_optimize_huffman{true};
   bool jpegli_xyb{};
+  GainMapMode gain_map{GainMapMode::auto16};
   bool jpegli_gain_map_samples{};
   ResourcePlan resources{};
   // 同步编码期间借用调度预约；不进入预设、配置或公开 C ABI。
@@ -348,11 +349,11 @@ EncodeDiagnostics diagnostics_from_settings(const NativeEncodeSettings& settings
                            .applied_chroma = chroma_mode_name(settings.chroma_mode),
                            .chroma_reason = settings.chroma_reason,
                            .requested_color_representation =
-                               avif_color_representation_name(
-                                   settings.requested_avif_color_representation),
+                               color_representation_name(
+                                   settings.requested_color_representation),
                            .applied_color_representation =
-                               avif_color_representation_name(
-                                   settings.avif_color_representation),
+                               color_representation_name(
+                                   settings.color_representation),
                            .source_bit_depth = settings.source_bit_depth,
                            .requested_bit_depth = settings.requested_bit_depth,
                            .applied_bit_depth = settings.bit_depth,
@@ -503,7 +504,7 @@ SpeedMapping map_speed_for_format(OutputFormat format, int speed) {
       return map_webp_speed_to_method(speed);
     case OutputFormat::jxl:
       return map_jxl_speed_to_effort(speed);
-    case OutputFormat::jpgli:
+    case OutputFormat::jpg:
       return SpeedMapping{.user_speed = -1, .codec_value = -1, .codec_key = ""};
     case OutputFormat::avif:
     default:

@@ -137,7 +137,7 @@ int main() {
   }
   const auto csv = read_file(root / "csv" / "log" / "summery.csv");
   const auto version_cell = "," + std::string{awj::kAwjVersion} + ",0.250000,4\n";
-  if (!csv.starts_with("\xEF\xBB\xBF" "index,input,") ||
+  if (!csv.starts_with("index,input,") ||
       csv.find("visual_quality_search_trace,decode_stage,source_metadata_available,selected_rendition,rendition_origin,reference_chroma,reference_bit_depth,") ==
           std::string::npos ||
       csv.find("heif_tile_parallelism,heif_codec_thread_budget,") == std::string::npos ||
@@ -148,7 +148,7 @@ int main() {
     return fail("log/summery.csv did not record the CMake AWJ version.");
   }
   // 只升级自己认识的旧 schema；新列追加不移动 awj_version 或其他既有列。
-  auto legacy_csv = csv;
+  auto legacy_csv = std::string{"\xEF\xBB\xBF"} + csv;
   const std::string_view new_header = ",resize_seconds,resize_workers";
   const auto header_position = legacy_csv.find(new_header);
   if (header_position == std::string::npos) return fail("CSV 新列不在预期表头位置。");

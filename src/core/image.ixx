@@ -119,6 +119,7 @@ struct ImageSourceInfo {
   std::string color_metadata_source{};
   // Linear FP16 values are relative to this diffuse white, not necessarily scRGB's 80 nits.
   std::optional<float> linear_reference_white_nits{};
+  bool source_xyb{};
   bool source_has_gain_map{};
   // 与 AVChromaLocation 一致；未指定时保留原文件管线的居中采样约定。
   std::optional<int> chroma_location{};

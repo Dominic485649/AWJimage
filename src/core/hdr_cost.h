@@ -71,6 +71,12 @@ constexpr std::uint64_t jpeg_sdr_working_set_bytes(
              multiply(compressed_bytes, 2));
 }
 
+// XYB uses three planar and three interleaved float channels, SIMD padding
+// and a premultiplied absorbance matrix. Only one row is live.
+constexpr std::uint64_t jpeg_xyb_row_bytes(std::uint64_t width) noexcept {
+  return add(multiply(width, 6 * sizeof(float)), 8192);
+}
+
 // A reservation estimate for the maximum simultaneously-live HDR JPEG phase,
 // not an allocator/RSS hard bound. Keep the phases in step with jpeg_hdr_codec:
 // canonical/reference are freed before gain JPEG encoding; raw gain pixels are
@@ -78,11 +84,12 @@ constexpr std::uint64_t jpeg_sdr_working_set_bytes(
 // source and its metadata can supply their true byte size.
 constexpr std::uint64_t jpeg_working_set_bytes(
     std::uint64_t width, std::uint64_t height, std::uint64_t compressed_bytes = 0,
-    std::uint64_t tone_workers = 1, std::uint64_t source_bytes = 0) noexcept {
+    std::uint64_t tone_workers = 1, std::uint64_t source_bytes = 0,
+    std::uint64_t divisor = 4) noexcept {
   if (!width || !height) return UINT64_MAX;
   const auto n = multiply(width, height);
   const auto padded = padded_pixels(width, height, 16);
-  const auto scale = std::min<std::uint64_t>({4, width, height});
+  const auto scale = std::min<std::uint64_t>({divisor, width, height});
   const auto gain_width = std::max<std::uint64_t>(1, width / scale);
   const auto gain_height = std::max<std::uint64_t>(1, height / scale);
   // The engine aligns gain row width (not image height) to 64 pixels. Its

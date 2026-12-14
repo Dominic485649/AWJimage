@@ -36,7 +36,7 @@ awj::OutputFormat output_format(uint32_t codec) {
     case AWJ_CODEC_PNG: return awj::OutputFormat::png;
     case AWJ_CODEC_WEBP: return awj::OutputFormat::webp;
     case AWJ_CODEC_JXL: return awj::OutputFormat::jxl;
-    case AWJ_CODEC_JPEGLI: return awj::OutputFormat::jpgli;
+    case AWJ_CODEC_JPG: return awj::OutputFormat::jpg;
     default: return awj::OutputFormat::avif;
   }
 }
@@ -156,6 +156,8 @@ awj::AppConfig make_config(const awj_context& context, const awj_encode_options&
   config.output_dir.clear();
   config.output_format = output_format(options.codec);
   config.quality = options.lossless ? 100 : options.quality;
+  if (options.lossless && config.output_format == awj::OutputFormat::jxl)
+    config.color_representation = awj::ColorRepresentation::rgb_identity;
   config.speed = options.speed;
   if (options.bit_depth) config.bit_depth = static_cast<int>(options.bit_depth);
   if (options.visual_quality) config.visual_quality = options.quality;
@@ -200,7 +202,7 @@ awj_status native_encode(awj_context& context, const awj_frame& frame,
   // Public SDK contracts are independent of any Studio/caller thread scope.
   const awj::encoding_defaults::MemoryPolicy sdk_policy{context.options.memory_budget_bytes, false, false};
   const awj::encoding_defaults::ScopedMemoryPolicy memory_scope{sdk_policy};
-  if (options.lossless && options.codec == AWJ_CODEC_JPEGLI)
+  if (options.lossless && options.codec == AWJ_CODEC_JPG)
     return fail(AWJ_UNSUPPORTED, "JPEGli 不提供像素无损编码，不能把 quality=100 当作无损。");
   if (options.copy_policy == AWJ_COPY_REQUIRE_BORROWED &&
       (frame.diagnostics.input_copy_bytes || frame.diagnostics.gpu_copy_bytes || frame.diagnostics.gpu_readback_bytes))
@@ -236,7 +238,7 @@ awj_status native_transcode_image(awj_context& context, uint32_t format, const u
     uint64_t size, bool assume_srgb, const awj_encode_options& options, awj_result& output) {
   if (options.copy_policy == AWJ_COPY_REQUIRE_BORROWED)
     return fail(AWJ_COPY_REQUIRED, "压缩图片需解码为像素，不能按零复制帧处理。");
-  if (options.lossless && options.codec == AWJ_CODEC_JPEGLI)
+  if (options.lossless && options.codec == AWJ_CODEC_JPG)
     return fail(AWJ_UNSUPPORTED, "JPEGli 不提供像素无损编码。");
   const auto config = make_config(context, options);
   const awj::encoding_defaults::ScopedMemoryPolicy memory_scope{*config.runtime_memory_policy};
@@ -284,7 +286,7 @@ awj_status native_transcode_image(awj_context& context, uint32_t format, const u
     }
   }
 
-  const auto mode = awj::gain_map_mode_for_output(config.output_format, config.jpeg_hdr);
+  const auto mode = awj::gain_map_mode_for_output(config.output_format, config.gain_map);
   if (format == AWJ_INPUT_JPEG_GAIN_MAP) {
     auto decoded = awj::decode_jpeg_gain_map(bytes, stop, config.max_jobs, mode);
     if (!decoded) return fail(stop.stop_requested() ? AWJ_CANCELLED : AWJ_UNSUPPORTED, decoded.error());

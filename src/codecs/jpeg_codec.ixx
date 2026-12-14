@@ -28,6 +28,9 @@ import awj.decoder_common;
 import awj.encoding_defaults;
 import awj.gain_map;
 import awj.image;
+#if AWJ_HAS_JPEGLI
+import awj.jpeg_xyb;
+#endif
 import awj.large_image_plan;
 
 export namespace awj {
@@ -428,7 +431,7 @@ awj::compat::expected<void, std::string> validate_mpf_primary_image(
     }
     auto image_count = parse_mpf_image_count(marker->data, marker->data_length);
     if (!image_count) {
-      return awj::compat::unexpected{awj::compat::format("暂不支持多图 JPEG MPF 输入: {}; {}",
+      return awj::compat::unexpected{awj::compat::format("[MULTI_IMAGE] 暂不支持多图 JPEG MPF 输入: {}; {}",
                                          source_name, image_count.error())};
     }
     if (*image_count == 0) {
@@ -636,7 +639,7 @@ class JpegImageDecoder final : public ImageDecoder {
       // Run before constructing the libjpeg longjmp context. Recognized legacy
       // or invalid ISO HDR is terminal, including this direct-codec entry point.
       {
-        auto enhanced = decode_jpeg_gain_map(bytes, {}, 1, options.gain_map_mode);
+        auto enhanced = decode_jpeg_gain_map(bytes, options.stop_token, 1, options.gain_map_mode);
         if (!enhanced) return awj::compat::unexpected{enhanced.error()};
         if (*enhanced) {
           if (!copy_metadata) {
@@ -673,20 +676,21 @@ class JpegImageDecoder final : public ImageDecoder {
       if (auto budget = jpeg_detail::validate_saved_metadata_budget_from_memory(bytes, source_name, copy_metadata); !budget)
         return awj::compat::unexpected{budget.error()};
       jpeg_mem_src(&cinfo, reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<unsigned long>(bytes.size()));
-      if (copy_metadata) {
-        jpeg_save_markers(&cinfo, JPEG_APP0 + 1, 0xFFFFu);
-        jpeg_save_markers(&cinfo, JPEG_APP0 + 2, 0xFFFFu);
-      }
+      if (copy_metadata) jpeg_save_markers(&cinfo, JPEG_APP0 + 1, 0xFFFFu);
+      // RGB JPEG may carry scaled XYB. Its ICC affects the pixels even under --strip.
+      jpeg_save_markers(&cinfo, JPEG_APP0 + 2, 0xFFFFu);
       if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK)
         return awj::compat::unexpected{awj::compat::format("JPEG 文件头无效: {}", source_name)};
       const auto source_format = jpeg_detail::source_info_from_header(cinfo).pixel_format;
       const int source_depth = cinfo.data_precision > 0 ? cinfo.data_precision : 0;
-      if (copy_metadata) {
+      if (copy_metadata || source_format == PixelFormat::rgb) {
         // Saved markers belong to libjpeg's image pool. Own them before
         // jpeg_finish_decompress() can release/reset that pool.
         auto icc = jpeg_detail::copy_icc_profile(cinfo);
         if (!icc) return awj::compat::unexpected{icc.error()};
         context->icc_profile = std::move(*icc);
+      }
+      if (copy_metadata) {
         ImageBuffer saved;
         if (auto copied = jpeg_detail::copy_app1_metadata(saved, cinfo); !copied) return awj::compat::unexpected{copied.error()};
         context->metadata = std::move(saved.metadata);
@@ -723,7 +727,11 @@ class JpegImageDecoder final : public ImageDecoder {
                                                    ImageSourceInfo{.pixel_format = source_format, .bit_depth = source_depth});
       if (!image) return awj::compat::unexpected{image.error()};
       image->metadata = std::move(context->metadata);
-      if (!context->icc_profile.empty()) image->metadata.push_back({MetadataKind::icc, std::move(context->icc_profile)});
+#if AWJ_HAS_JPEGLI
+      if (auto restored = jpeg_xyb::restore_srgb(*image, context->icc_profile, options.stop_token); !restored)
+        return awj::compat::unexpected{restored.error()};
+#endif
+      if (copy_metadata && !context->icc_profile.empty()) image->metadata.push_back({MetadataKind::icc, std::move(context->icc_profile)});
       return ImageDecodeResult{.image = std::move(*image), .decoder_id = "libjpeg-turbo"};
     } catch (const std::bad_alloc&) {
       return awj::compat::unexpected{"JPEG 解码内存不足。"};

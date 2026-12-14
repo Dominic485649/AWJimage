@@ -108,20 +108,20 @@ ImageMemoryEstimate estimated_regular_memory(ImageDimensions dimensions, const A
   const bool known = dimensions.source_bit_depth > 0;
   const bool sdr = dimensions.source_dynamic_range == ImageDynamicRangeHint::sdr && !dimensions.source_has_gain_map;
   const bool sdr8 = sdr && known && dimensions.source_bit_depth <= 8;
-  const bool dual = dimensions.source_has_gain_map && (cfg.output_format == OutputFormat::avif ||
-      cfg.output_format == OutputFormat::jxl || (cfg.output_format == OutputFormat::jpgli && cfg.jpeg_hdr != JpegHdrMode::sdr));
+  const bool dual = cfg.gain_map != GainMapMode::off && (dimensions.source_has_gain_map || (gain_map_forced(cfg.gain_map) && !sdr && cfg.output_format != OutputFormat::jpg)) && (cfg.output_format == OutputFormat::avif ||
+      cfg.output_format == OutputFormat::jxl || (cfg.output_format == OutputFormat::jpg && cfg.gain_map != GainMapMode::off));
   const bool possible_alpha = cfg.alpha_policy != AlphaModePolicy::off &&
       (cfg.alpha_policy == AlphaModePolicy::force || dimensions.source_has_alpha || !known ||
        dimensions.source_dynamic_range == ImageDynamicRangeHint::unknown || geometry->pads());
-  const bool hdr_jpeg = cfg.output_format == OutputFormat::jpgli && cfg.jpeg_hdr != JpegHdrMode::sdr &&
+  const bool hdr_jpeg = cfg.output_format == OutputFormat::jpg && cfg.gain_map != GainMapMode::off &&
       (!sdr || cfg.transfer_characteristics == 16 || cfg.transfer_characteristics == 18);
-  const auto depth = cfg.output_format == OutputFormat::webp || (cfg.output_format == OutputFormat::jpgli && !hdr_jpeg)
+  const auto depth = cfg.output_format == OutputFormat::webp || (cfg.output_format == OutputFormat::jpg && !hdr_jpeg)
       ? 8 : cfg.bit_depth.value_or(cfg.output_format == OutputFormat::avif ?
           (dimensions.source_has_gain_map || dimensions.source_bit_depth > 10 ? 12 : 10) :
           cfg.output_format == OutputFormat::jxl ? jxl_auto_bit_depth(
               dimensions.source_has_gain_map ? 16 : dimensions.source_bit_depth) :
           cfg.output_format == OutputFormat::png ? (sdr ? 8 : 16) : 8);
-  const auto chroma = cfg.avif_color_representation == AvifColorRepresentation::rgb_identity ? ChromaMode::yuv444 :
+  const auto chroma = cfg.color_representation == ColorRepresentation::rgb_identity ? ChromaMode::yuv444 :
       cfg.chroma_mode == ChromaMode::auto_keep ?
       (resolved ? avif_auto_chroma(resolved->source_format) : dimensions.opaque_sdr8_yuv420 ? ChromaMode::yuv420 : ChromaMode::yuv444)
       : cfg.chroma_mode;
@@ -147,7 +147,7 @@ ImageMemoryEstimate estimated_regular_memory(ImageDimensions dimensions, const A
   // 文件探测没有采样表示信息，高位深/未知源保守预留独立参考。
   // 此推测只进入后续编码峰值，不阻断普通整数源的独占解码精化机会。
   const bool possible_visual_reference = cfg.visual_quality && !grid && !hdr_jpeg && !sdr8;
-  const auto reference_depth_bytes = cfg.output_format == OutputFormat::webp || cfg.output_format == OutputFormat::jpgli ? 4u : 8u;
+  const auto reference_depth_bytes = cfg.output_format == OutputFormat::webp || cfg.output_format == OutputFormat::jpg ? 4u : 8u;
   e.visual_reference_bytes = !cfg.visual_quality || grid ? 0 : resolved ? resolved->visual_reference_bytes :
       possible_visual_reference ? add(multiply(t, reference_depth_bytes),
           add(dimensions.source_icc_bytes, sizeof(ImagePlane) + 64)) : 0;
@@ -173,7 +173,12 @@ ImageMemoryEstimate estimated_regular_memory(ImageDimensions dimensions, const A
   std::uint64_t workspace{};
   std::uint64_t output_bound{};
   const auto dual_storage = dual ? multiply(t, 16) : 0;
-  const auto dual_compute = dual ? multiply(t, 12) : 0;
+  const auto divisor = gain_map_divisor(cfg.gain_map);
+  const auto map_pixels = multiply(std::max<std::uint64_t>(1, target.width / divisor),
+                                   std::max<std::uint64_t>(1, target.height / divisor));
+  const auto dual_compute = dual ? add(multiply(t, 12), multiply(map_pixels, 6)) : 0;
+  const auto xyb = cfg.color_representation == ColorRepresentation::xyb ||
+                                                    cfg.color_representation == ColorRepresentation::source;
   switch (cfg.output_format) {
     case OutputFormat::avif: {
       const auto format = chroma == ChromaMode::yuv420 ? PixelFormat::yuv420 :
@@ -266,10 +271,15 @@ ImageMemoryEstimate estimated_regular_memory(ImageDimensions dimensions, const A
       e.profile = dual ? "v2-jxl-gain-map" : depth > 8 ? "v2-jxl-high-depth" : "v2-jxl-sdr";
       break;
     }
-    case OutputFormat::jpgli: {
+    case OutputFormat::jpg: {
       destination = multiply(t, hdr_jpeg ? 8 : 4);
-      e.encode_bytes = hdr_jpeg ? hdr_cost::jpeg_working_set_bytes(target.width, target.height, compressed_bytes, workers, resized_source) :
-          hdr_cost::jpeg_sdr_working_set_bytes(target.width, target.height, compressed_bytes, resized_source, dimensions.opaque_sdr8_yuv420);
+      e.encode_bytes = hdr_jpeg ? hdr_cost::jpeg_working_set_bytes(target.width, target.height, compressed_bytes, workers, resized_source, divisor) :
+          hdr_cost::jpeg_sdr_working_set_bytes(target.width, target.height, compressed_bytes, resized_source,
+                                               dimensions.opaque_sdr8_yuv420 && !xyb);
+      if (xyb) {
+        workspace = hdr_cost::jpeg_xyb_row_bytes(target.width);
+        e.encode_bytes = add(e.encode_bytes, workspace);
+      }
       output_bound = add(multiply(hdr_cost::padded_pixels(target.width, target.height, 16), 6), 64 * 1024);
       e.profile = hdr_jpeg ? "v2-jpeg-hdr" : dimensions.source_has_gain_map ?
           "v2-jpeg-source-sdr-presentation" : "v2-jpeg-sdr";
@@ -287,8 +297,8 @@ ImageMemoryEstimate estimated_regular_memory(ImageDimensions dimensions, const A
   // 原图已在 encoder_live，独立稳定参考仅在这里加入一次，不能挪用指标余量抵消。
   const auto retained = add(add(encoder_live, e.layer_retained_bytes), e.visual_reference_bytes);
   e.encode_bytes = std::max(e.encode_bytes, add(add(retained, workspace), add(multiply(output_bound, 3), fixed)));
-  if (dual && cfg.output_format != OutputFormat::jpgli)
-    e.encode_bytes = std::max(e.encode_bytes, add(add(retained, multiply(t, 96)), add(multiply(output_bound, 3), fixed)));
+  if (dual && cfg.output_format != OutputFormat::jpg)
+    e.encode_bytes = std::max(e.encode_bytes, add(add(retained, add(multiply(t, 96), multiply(map_pixels, 12))), add(multiply(output_bound, 3), fixed)));
   e.output_bytes = add(retained, add(multiply(output_bound, 3), fixed));
   if (cfg.visual_quality && !grid) {
     const auto metric = visual_quality_working_set_bytes_for_dimensions(target);
@@ -317,6 +327,7 @@ ImageMemoryEstimate refined_regular_memory(const ImageDecodeResult& decoded,
   auto cfg = original;
   cfg.bit_depth = settings.bit_depth;
   cfg.chroma_mode = settings.chroma_mode;
+  cfg.color_representation = settings.color_representation;
   cfg.alpha_policy = settings.applied_alpha == "kept" ? AlphaModePolicy::force : AlphaModePolicy::off;
   cfg.image_size_limit.mode = ImageSizeLimitMode::none;
   cfg.max_jobs = per_file_thread_budget(settings.resources);
@@ -336,8 +347,8 @@ ImageMemoryEstimate refined_regular_memory(const ImageDecodeResult& decoded,
   const PixelConversionRequest conversion{.format = format, .bit_depth = settings.bit_depth.value_or(10),
       .matrix_coefficients = settings.applied_matrix_coefficients.value_or(6), .color_range = settings.applied_color_range.value_or(1),
       .preserve_alpha = settings.applied_alpha == "kept"};
-  const bool hdr_jpeg = settings.output_format == OutputFormat::jpgli && original.jpeg_hdr != JpegHdrMode::sdr && signal && *signal;
-  const bool tone_mapped_reference = (settings.output_format == OutputFormat::webp || settings.output_format == OutputFormat::jpgli) && signal && *signal;
+  const bool hdr_jpeg = settings.output_format == OutputFormat::jpg && original.gain_map != GainMapMode::off && signal && *signal;
+  const bool tone_mapped_reference = (settings.output_format == OutputFormat::webp || settings.output_format == OutputFormat::jpg) && signal && *signal;
   const bool reference_required = original.visual_quality && !settings.avif_grid_plan && !hdr_jpeg &&
       (visual_reference || tone_mapped_reference || image.sample_representation == SampleRepresentation::ieee_half_float);
   const auto reference_bytes = reference_required ? (visual_reference ? resident_image_bytes(*visual_reference) :

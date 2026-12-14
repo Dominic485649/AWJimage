@@ -23,6 +23,7 @@
 
 import awj.codec;
 import awj.config;
+import awj.gain_map;
 import awj.hdr_tonemap;
 import awj.image;
 import awj.jpeg_codec;
@@ -142,9 +143,15 @@ int check_image(const awj::ImageBuffer& image, awj::NativeEncodeSettings setting
       encoded->diagnostics.applied_hdr_metadata != "iso21496-1-gain-map" ||
       encoded->diagnostics.applied_color_primaries != 1 || encoded->diagnostics.applied_transfer_characteristics != 13 ||
       encoded->diagnostics.applied_bit_depth != 8) return fail("ISO JPEG external name/base color contract differs.");
-  auto decoder = probe(encoded->encoded.bytes);
-  if (!decoder) return fail(decoder.error());
-  const auto* metadata = uhdr_dec_get_gainmap_metadata(decoder->get());
+  auto parsed = awj::gain_map_detail::probe_jpeg(encoded->encoded.bytes, {});
+  if (!parsed) return fail(parsed.error());
+  if (!*parsed || static_cast<bool>((**parsed).xyb) != settings.jpegli_xyb ||
+      encoded->diagnostics.jpegli_xyb != settings.jpegli_xyb ||
+      encoded->diagnostics.applied_matrix_coefficients != (settings.jpegli_xyb ? 0 : 6) ||
+      !encoded->diagnostics.rendition.gain_map_generated)
+    return fail("HDR JPEG lost its requested base encoding or ISO gain map.");
+  const auto* metadata = settings.jpegli_xyb ? &(**parsed).xyb->metadata :
+      uhdr_dec_get_gainmap_metadata((**parsed).decoder.get());
   if (!metadata || !awj::jpeg_hdr_detail::valid_gain_metadata(*metadata) ||
       metadata->hdr_capacity_min != 1.0F || metadata->hdr_capacity_max <= 1.0F) return fail("Serialized ISO JPEG lacks finite, strictly positive headroom.");
   // Fixtures are BT.2020 already, so source->canonical is an exact identity.
@@ -158,7 +165,42 @@ int check_image(const awj::ImageBuffer& image, awj::NativeEncodeSettings setting
   if (std::abs(metadata->hdr_capacity_max - expected_target / 203.0F) > 1.0e-5F * (expected_target / 203.0F)) {
     return fail("Capacity follows metadata/Y/theoretical 10000 nits instead of the actual canonical RGB peak.");
   }
-  if (const auto result = check_reconstruction(encoded->encoded.bytes, *metadata)) return result;
+  if (!settings.jpegli_xyb) return check_reconstruction(encoded->encoded.bytes, *metadata);
+  const auto& bytes = encoded->encoded.bytes;
+  const auto markers = awj::gain_map_detail::jpeg_gain_map_markers(bytes);
+  const auto& base = markers.layers[0];
+  const auto& gain = markers.layers[1];
+  const auto first = settings.chroma_mode == awj::ChromaMode::yuv444 ? 0x11 :
+      settings.chroma_mode == awj::ChromaMode::yuv422 ? 0x21 : 0x22;
+  if (!base.xyb() || gain.xyb() || gain.icc.empty() ||
+      std::to_integer<int>(base.sof[7]) != first ||
+      std::to_integer<int>(base.sof[10]) != (settings.chroma_mode == awj::ChromaMode::auto_keep ? 0x22 : 0x11) ||
+      base.sof[13] != std::byte{0x11} || gain.sof[7] != std::byte{0x11} ||
+      gain.sof[10] != std::byte{0x11} || gain.sof[13] != std::byte{0x11})
+    return fail("XYB or gain map ICC/sampling factors differ from the requested layout.");
+  auto both = awj::decode_jpeg_gain_map(bytes, {}, 1, awj::GainMapDecodeMode::preserve_both);
+  if (!both) return fail(both.error());
+  if (!*both || !(**both).gain_map_alternative || (**both).image.width != image.width ||
+      (**both).image.height != image.height || (**both).image.bit_depth != 16 ||
+      (**both).gain_map_alternative->image.bit_depth != 8)
+    return fail("XYB ISO pair failed to decode both renditions.");
+  // A 1000-nit uniform neutral image must reconstruct above SDR white.
+  for (int c = 0; c < 3; ++c) {
+    std::uint16_t half{};
+    std::memcpy(&half, (**both).image.planes[0].bytes.data() + 2 * c, 2);
+    const auto nits = half_reference(half) * 203.f;
+    if (!std::isfinite(nits) || std::abs(nits - actual_peak) > 0.08f * actual_peak)
+      return fail("XYB HDR reconstruction did not recover the original neutral luminance.");
+  }
+  auto damaged = bytes;
+  damaged[base.mpf.data() - bytes.data() + base.mpf.size() - 5] ^= std::byte{1};
+  if (awj::probe_jpeg_gain_map_dimensions(damaged)) return fail("Broken XYB MPF offset accepted.");
+  damaged = bytes;
+  damaged[gain.iso.data() - bytes.data() + 28] = std::byte{1};
+  if (awj::decode_jpeg_gain_map(damaged)) return fail("Broken XYB ISO version accepted.");
+  damaged = bytes;
+  damaged.pop_back();
+  if (awj::decode_jpeg_gain_map(damaged)) return fail("Truncated XYB gain map accepted.");
   return 0;
 }
 
@@ -328,13 +370,22 @@ int check_threaded_canonical() {
 int main() {
   if (const int result = check_threaded_canonical()) return result;
   awj::NativeEncodeSettings settings;
-  settings.output_format = awj::OutputFormat::jpgli;
+  settings.output_format = awj::OutputFormat::jpg;
   settings.quality = 90;
   settings.chroma_mode = awj::ChromaMode::auto_keep;
   settings.resources = {.file_parallelism = 1, .encoder_threads_per_file = 2, .global_thread_budget = 2,
       .memory_limit_bytes = 0}; // Unlimited is not a zero-byte allowance.
   awj::jpeg_hdr_detail::EngineThreadLimit test_threads(1);
   if (const auto result = check_existing_sdr_pair(settings)) return result;
+  auto xyb = settings;
+  xyb.jpegli_xyb = true;
+  if (const auto result = check_existing_sdr_pair(xyb)) return result;
+  for (const auto sampling : {awj::ChromaMode::auto_keep, awj::ChromaMode::yuv444,
+                              awj::ChromaMode::yuv422, awj::ChromaMode::yuv420}) {
+    xyb.chroma_mode = sampling;
+    xyb.strip_metadata = true;
+    if (const auto result = check_image(fixture(1000, {1, 1, 1}, 33, 25), xyb)) return result;
+  }
   for (const float peak : {0.0F, 80.0F, 100.0F, 203.0F, 215.0F, 1000.0F, 10000.0F}) {
     if (const auto result = check_image(fixture(peak), settings)) return result;
   }

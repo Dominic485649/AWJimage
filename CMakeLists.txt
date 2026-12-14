@@ -11,7 +11,7 @@ endif()
 
 project(AWJimage
     VERSION ${AWJ_VERSION_STRING}
-    DESCRIPTION "AWJimage C++23 native batch image converter (AVIF/WebP/JXL/JPGLI) with Slint"
+    DESCRIPTION "AWJimage C++23 native batch image converter (AVIF/WebP/JXL/JPG/PNG) with Slint"
     LANGUAGES CXX)
 
 include(CTest)
@@ -31,7 +31,6 @@ endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/awj-stdlib-compat.cmake")
 
 option(AVIF_STATIC_SLINT "Link Slint statically so AWJ does not need slint_cpp.dll" ON)
 option(AVIF_STATIC_MSVC_RUNTIME "Use /MT or /MTd for smaller redistribution bundles when all dependencies allow it" ON)
@@ -123,6 +122,9 @@ if(MSVC)
         set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
     endif()
 endif()
+
+# awj_private_fmt inherits the selected MSVC runtime when the target is created.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/awj-stdlib-compat.cmake")
 
 set(VCPKG_ROOT "$ENV{VCPKG_ROOT}" CACHE PATH "vcpkg root directory")
 if(WIN32 AND NOT VCPKG_ROOT AND EXISTS "D:/Scoop/apps/vcpkg/current")
@@ -683,6 +685,11 @@ if(AWJ_ENABLE_JPEGLI)
     FetchContent_MakeAvailable(Jpegli)
     if(TARGET jpegli-static)
         set(AWJ_JPEGLI_AVAILABLE ON)
+        # The low-level XYB switch only changes sampling and quantization.
+        # Use the pinned encoder's SIMD transform without building its tools.
+        target_sources(jpegli-static PRIVATE
+            "${jpegli_SOURCE_DIR}/lib/extras/simd_util.cc"
+            "${jpegli_SOURCE_DIR}/lib/extras/xyb_transform.cc")
         if(MSVC)
             target_compile_options(jpegli-static PRIVATE /utf-8 /wd4267 /wd4244 /wd4100)
         endif()
@@ -803,6 +810,28 @@ if(NOT WIN32)
     endforeach()
     target_link_libraries(Slint INTERFACE fontconfig freetype)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND AVIF_STATIC_SLINT)
+        # Isolate Skia's bundled libjpeg. Link order alone forces one of the
+        # two clients (Skia or the codecs) to use the other client's ABI.
+        set(awj_slint_archive "${CMAKE_CURRENT_BINARY_DIR}/libawj_slint_private.a")
+        set(awj_jpeg_isolation "${CMAKE_CURRENT_SOURCE_DIR}/cmake/isolate-slint-jpeg.sh")
+        add_custom_command(OUTPUT "${awj_slint_archive}"
+            COMMAND bash "${awj_jpeg_isolation}" "${CMAKE_NM}" "${CMAKE_OBJCOPY}"
+                "$<TARGET_FILE:slint_cpp-static>" "$<TARGET_FILE:JPEG::JPEG>" "${awj_slint_archive}"
+            DEPENDS "${awj_jpeg_isolation}" "$<TARGET_FILE:slint_cpp-static>" "$<TARGET_FILE:JPEG::JPEG>"
+            VERBATIM)
+        add_custom_target(awj_prepare_slint_archive DEPENDS "${awj_slint_archive}")
+        add_dependencies(awj_prepare_slint_archive slint_cpp-static)
+        add_library(awj_slint_private STATIC IMPORTED GLOBAL)
+        set_target_properties(awj_slint_private PROPERTIES
+            IMPORTED_LOCATION "${awj_slint_archive}"
+            INTERFACE_LINK_LIBRARIES "$<TARGET_PROPERTY:slint_cpp-static,INTERFACE_LINK_LIBRARIES>")
+        add_dependencies(awj_slint_private awj_prepare_slint_archive)
+        get_target_property(awj_slint_deps slint_cpp INTERFACE_LINK_LIBRARIES)
+        if(NOT "slint_cpp-static" IN_LIST awj_slint_deps)
+            message(FATAL_ERROR "Unexpected static Slint link interface: ${awj_slint_deps}")
+        endif()
+        list(TRANSFORM awj_slint_deps REPLACE "^slint_cpp-static$" "awj_slint_private")
+        set_property(TARGET slint_cpp PROPERTY INTERFACE_LINK_LIBRARIES "${awj_slint_deps}")
         # The upstream Linux Skia archive uses the GNU C++ ABI internally.
         # Forward the library directly so Clang's -stdlib=libc++ does not rewrite it.
         target_link_libraries(Slint INTERFACE "-Wl,-lstdc++")
@@ -1052,8 +1081,10 @@ if(AWJ_JPEGLI_AVAILABLE)
     target_link_libraries(awj_native_codecs PUBLIC jpegli-static)
     target_include_directories(awj_native_codecs PRIVATE "${jpegli_SOURCE_DIR}")
     target_sources(awj_native_codecs
+        PRIVATE src/codecs/jpeg_xyb_gain_map.cpp
         PUBLIC
             FILE_SET avif_native_codec_modules TYPE CXX_MODULES FILES
+                src/codecs/jpeg_xyb.ixx
                 src/codecs/jpegli_codec.ixx
                 src/codecs/jpeg_hdr_codec.ixx)
 endif()
@@ -1622,23 +1653,19 @@ if(BUILD_TESTING)
             COMMAND pwsh -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmark_cpu_policy_tests.ps1")
         add_test(NAME cli_help COMMAND awj_cli_config_entry --help)
     set_tests_properties(cli_help PROPERTIES
-        PASS_REGULAR_EXPRESSION "AWJimage C[+][+]23")
+        PASS_REGULAR_EXPRESSION "AWJimage [0-9]+[.][0-9]+[.][0-9]+")
 
-    add_test(NAME cli_unknown_argument
-        COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -Command
-            "$OutputEncoding = [System.Text.UTF8Encoding]::new(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $output = & '$<TARGET_FILE:awj_cli_config_entry>' '--definitely-unknown-option' 2>&1; $code = $LASTEXITCODE; $output; if ($code -eq 0) { exit 1 }; if (($output -join [Environment]::NewLine) -notmatch [regex]::Escape('未知参数')) { exit 1 }")
-
-    add_test(NAME cli_rejects_nan_quality
-        COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -Command
-            "$OutputEncoding = [System.Text.UTF8Encoding]::new(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $output = & '$<TARGET_FILE:awj_cli_config_entry>' '--quality' 'nan' 2>&1; $code = $LASTEXITCODE; $output; if ($code -eq 0) { exit 1 }; if (($output -join [Environment]::NewLine) -notmatch [regex]::Escape('质量参数必须是有限数字')) { exit 1 }")
-
-    add_test(NAME cli_rejects_low_visual_quality
-        COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -Command
-            "$OutputEncoding = [System.Text.UTF8Encoding]::new(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $output = & '$<TARGET_FILE:awj_cli_config_entry>' '--visual-quality' '0' 2>&1; $code = $LASTEXITCODE; $output; if ($code -eq 0) { exit 1 }; if (($output -join [Environment]::NewLine) -notmatch [regex]::Escape('visual-quality 范围必须在 1 到 100 之间')) { exit 1 }")
-
-    add_test(NAME cli_rejects_high_visual_quality
-        COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -Command
-            "$OutputEncoding = [System.Text.UTF8Encoding]::new(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $output = & '$<TARGET_FILE:awj_cli_config_entry>' '--visual-quality' '101' 2>&1; $code = $LASTEXITCODE; $output; if ($code -eq 0) { exit 1 }; if (($output -join [Environment]::NewLine) -notmatch [regex]::Escape('visual-quality 范围必须在 1 到 100 之间')) { exit 1 }")
+    # The bilingual CLI contract checks diagnostics and redirected bytes. These
+    # parser checks should have the same exit status on every system language.
+    function(awj_cli_rejects name)
+        add_test(NAME ${name} COMMAND awj_cli_config_entry
+            -i "${CMAKE_CURRENT_SOURCE_DIR}/tests/slint_runtime_images/pixel.jpg" ${ARGN})
+        set_tests_properties(${name} PROPERTIES WILL_FAIL TRUE)
+    endfunction()
+    awj_cli_rejects(cli_unknown_argument --definitely-unknown-option)
+    awj_cli_rejects(cli_rejects_nan_quality --quality nan)
+    awj_cli_rejects(cli_rejects_low_visual_quality --visual-quality 0)
+    add_test(NAME cli_caps_high_visual_quality COMMAND awj_cli_config_entry --visual-quality 101 --help)
 
     add_test(NAME cli_accepts_visual_quality_priority
         COMMAND awj_cli_config_entry --visual-quality 90 --quality 20 --help)
@@ -1647,24 +1674,13 @@ if(BUILD_TESTING)
         COMMAND awj_cli_native_avif_aom_tests)
     set_tests_properties(cli_native_avif_aom_converts_webp PROPERTIES TIMEOUT 30)
 
-    add_test(NAME cli_rejects_removed_encoder
-        COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -Command
-            "$OutputEncoding = [System.Text.UTF8Encoding]::new(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $output = & '$<TARGET_FILE:awj_cli_config_entry>' '--avif-encoder' 'svt' '--chroma' '444' 2>&1; $code = $LASTEXITCODE; $output; if ($code -eq 0) { exit 1 }; if (($output -join [Environment]::NewLine) -notmatch [regex]::Escape('已移除')) { exit 1 }")
-
-    add_test(NAME cli_rejects_rav1e
-        COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -Command
-            "$OutputEncoding = [System.Text.UTF8Encoding]::new(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $output = & '$<TARGET_FILE:awj_cli_config_entry>' '--avif-encoder' 'rav1e' 2>&1; $code = $LASTEXITCODE; $output; if ($code -eq 0) { exit 1 }; if (($output -join [Environment]::NewLine) -notmatch [regex]::Escape('AVIF encoder 不支持')) { exit 1 }")
-
-    add_test(NAME cli_rejects_tiny_memory_limit
-        COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -Command
-            "$OutputEncoding = [System.Text.UTF8Encoding]::new(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $output = & '$<TARGET_FILE:awj_cli_config_entry>' '--memory-limit' '1MiB' 2>&1; $code = $LASTEXITCODE; $output; if ($code -eq 0) { exit 1 }; if (($output -join [Environment]::NewLine) -notmatch [regex]::Escape('memory-limit 不能低于 64MiB')) { exit 1 }")
-
+    awj_cli_rejects(cli_rejects_removed_encoder --avif-encoder svt --chroma 444)
+    awj_cli_rejects(cli_rejects_rav1e --avif-encoder rav1e)
+    awj_cli_rejects(cli_rejects_tiny_memory_limit --memory 1MiB)
     add_test(NAME cli_accepts_auto_memory_limit
-        COMMAND awj_cli_config_entry --memory-limit auto --help)
+        COMMAND awj_cli_config_entry --memory auto --help)
 
-    add_test(NAME cli_rejects_empty_option_key
-        COMMAND pwsh -NoProfile -ExecutionPolicy Bypass -Command
-            "$OutputEncoding = [System.Text.UTF8Encoding]::new(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); $output = & '$<TARGET_FILE:awj_cli_config_entry>' '--option' '=x' 2>&1; $code = $LASTEXITCODE; $output; if ($code -eq 0) { exit 1 }; if (($output -join [Environment]::NewLine) -notmatch [regex]::Escape('--option 的 key 不能为空')) { exit 1 }")
+    awj_cli_rejects(cli_rejects_removed_option --option =x)
     endif()
 endif()
 
@@ -1724,6 +1740,16 @@ else()
         src/ui/studio_run_linux.cpp
         src/ui/main.cpp)
     set_target_properties(AWJ PROPERTIES SKIP_BUILD_RPATH TRUE)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(AWJ_DRM QUIET IMPORTED_TARGET libdrm>=2.4.110)
+            if(TARGET PkgConfig::AWJ_DRM)
+                target_link_libraries(AWJ PRIVATE PkgConfig::AWJ_DRM)
+                target_compile_definitions(AWJ PRIVATE AWJ_CLI_DRM=1)
+            endif()
+        endif()
+    endif()
 endif()
 
 set(AWJ_CHANGELOG_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/awj_changelog_data.h")
@@ -1804,6 +1830,11 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # 配置往返测试使用自己的 AWJ.jsonc，不能读写应用或其他测试的设置。
     awj_set_runtime_directory(awj_linux_queue_tests "${AWJ_RUNTIME_OUTPUT_ROOT}/linux-queue-contract")
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/queue-contract-temp")
+    # Exercise the unified executable, since the codec tests do not link Skia.
+    add_test(NAME linux_hdr_jpeg_cli
+        COMMAND bash -o pipefail -c [=[bytes=$("$1" -i "$2" --stdout-scrgb | wc -c) && test "$bytes" -eq 32768000]=]
+            awj-hdr "$<TARGET_FILE:AWJ>" "${CMAKE_CURRENT_SOURCE_DIR}/docs/images/stray-hdr.jpg")
+    set_tests_properties(linux_hdr_jpeg_cli PROPERTIES TIMEOUT 90)
     add_test(NAME linux_release_path_contract COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/linux_release_paths_tests.sh")
     add_test(NAME linux_queue_contract COMMAND awj_linux_queue_tests
         "${CMAKE_CURRENT_BINARY_DIR}/queue-contract-fixtures")
@@ -1901,7 +1932,7 @@ if(BUILD_TESTING)
         target_compile_definitions(awj_studio_config_io_tests PRIVATE SLINT_FEATURE_EXPERIMENTAL=1)
         target_include_directories(awj_studio_config_io_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
         target_link_libraries(awj_studio_config_io_tests PRIVATE
-            awj_shared awj_shell_context_menu Slint::Slint psapi ole32 shell32 comdlg32 advapi32 user32 dwmapi imm32 uxtheme)
+            awj_shared awj_shell_context_menu Slint::Slint psapi ole32 shell32 comdlg32 advapi32 user32 dwmapi imm32 uxtheme opengl32)
         add_dependencies(awj_studio_config_io_tests AWJ)
         awj_set_runtime_directory(awj_studio_config_io_tests "${AWJ_RUNTIME_OUTPUT_ROOT}/studio-config-io-contract")
         add_test(NAME studio_config_io_contract COMMAND awj_studio_config_io_tests)
@@ -2069,6 +2100,9 @@ if(WIN32)
             -InputImage "${CMAKE_CURRENT_SOURCE_DIR}/tests/slint_runtime_images/pixel.jpg"
             -WorkDirectory "${CMAKE_CURRENT_BINARY_DIR}/cli-independence")
         set_tests_properties(cli_independence PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+        add_test(NAME cli_scrgb_contract COMMAND "${AWJ_PWSH}" -NoProfile -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_scrgb_contract.ps1" -Program $<TARGET_FILE:AWJ-com>)
+        set_tests_properties(cli_scrgb_contract PROPERTIES TIMEOUT 180)
         if(TARGET awj_wgc_cli_validation)
             add_test(NAME cli_memory_policy COMMAND "${AWJ_PWSH}" -NoProfile -File
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/memory_cli_policy_tests.ps1"

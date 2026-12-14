@@ -38,6 +38,7 @@ import awj.gain_map;
 import awj.image;
 import awj.pixel_conversion;
 import awj.jpeg_codec;
+import awj.jpeg_xyb;
 import awj.large_image_plan;
 
 namespace awj { using namespace awj_jpegli_c; }
@@ -264,17 +265,26 @@ struct EssentialSdrIcc {
 awj::compat::expected<EssentialSdrIcc, std::string> prepare_essential_sdr_icc(
     const ImageBuffer& image, const NativeEncodeSettings& settings, awj::compat::stop_token stop) {
   EssentialSdrIcc result;
-  if (image.source_info && image.source_info->has_hdr_metadata) return result;
   const auto* source = image.source_info ? &*image.source_info : nullptr;
   const bool known_color = source && source->color_primaries && source->transfer_characteristics;
   const bool non_srgb = known_color && (source->color_primaries != 1 || source->transfer_characteristics != 13);
-  const bool essential = settings.applied_icc == "kept" || non_srgb || (source && source->source_has_gain_map);
-  if (!essential) return result;
   if (settings.jpegli_xyb) {
-    if (!known_color || non_srgb)
-      return awj::compat::unexpected{"JPG XYB 需要明确 BT.709/sRGB 输入；不能删除必要 ICC 后错误套用其内置 ICC。"};
+    // Untagged SDR follows the ordinary sRGB default. Never reinterpret a
+    // different color space by replacing its profile with the XYB profile.
+    if (first_metadata(image, MetadataKind::icc)) {
+      const auto color = gain_map_detail::resolve_iso_color(image, stop);
+      if (!color || color->primaries != 1 || color->transfer != 13)
+        return awj::compat::unexpected{"JPG XYB 需要能确认为 BT.709/sRGB 的源 ICC。"};
+    } else if (source && (source->has_hdr_metadata || (source->source_has_gain_map && !known_color) ||
+                          (source->color_primaries && source->color_primaries != 1) ||
+                          (source->transfer_characteristics && source->transfer_characteristics != 13))) {
+      return awj::compat::unexpected{"JPG XYB 需要 BT.709/sRGB 输入。"};
+    }
     return result;
   }
+  if (source && source->has_hdr_metadata) return result;
+  const bool essential = settings.applied_icc == "kept" || non_srgb || (source && source->source_has_gain_map);
+  if (!essential) return result;
   result.borrowed = first_metadata(image, MetadataKind::icc);
   if (result.borrowed) {
     if (!jpeg_icc_size_supported(result.borrowed->bytes.size()))
@@ -368,7 +378,7 @@ awj::compat::expected<void, std::string> validate_mpf_primary_image(
             signature, sizeof(signature) - 1)) continue;
     auto count = jpeg_detail::parse_mpf_image_count(marker->data, marker->data_length);
     if (!count)
-      return awj::compat::unexpected{awj::compat::format("暂不支持多图 JPEG MPF 输入: {}; {}", source_name, count.error())};
+      return awj::compat::unexpected{awj::compat::format("[MULTI_IMAGE] 暂不支持多图 JPEG MPF 输入: {}; {}", source_name, count.error())};
     if (*count == 0)
       return awj::compat::unexpected{awj::compat::format("JPEG MPF 图像数量不能为零: {}", source_name)};
   }
@@ -437,28 +447,17 @@ awj::compat::expected<void, std::string> copy_app1_metadata(
   return {};
 }
 
-awj::compat::expected<ImageDecodeResult, std::string> decode_bytes(
+// Decode exactly one JPEG. The paired-image decoder has already validated
+// the MP index, so it must not redispatch on the embedded ISO markers.
+awj::compat::expected<ImageDecodeResult, std::string> decode_component(
     std::span<const std::byte> bytes, std::string_view source_name,
-    bool copy_metadata_payloads, bool native_pixels = false,
-    GainMapDecodeMode gain_map_mode = GainMapDecodeMode::hdr_only) {
+    bool copy_metadata_payloads, bool native_pixels, awj::compat::stop_token stop) {
   try {
     if (bytes.empty()) {
       return awj::compat::unexpected{awj::compat::format("JPG 输入为空: {}", source_name)};
     }
     if (bytes.size() > static_cast<std::size_t>(std::numeric_limits<unsigned long>::max())) {
       return awj::compat::unexpected{"JPG 输入超过 libjpeg API 限制。"};
-    }
-
-    // Recognized legacy/broken HDR is terminal, never a plain-JPEG fallback.
-    // The ISO decoder uses its internal libjpeg path and cannot recurse here.
-    auto enhanced = decode_jpeg_gain_map(bytes, {}, 1, gain_map_mode);
-    if (!enhanced) return awj::compat::unexpected{enhanced.error()};
-    if (*enhanced) {
-      if (!copy_metadata_payloads) {
-        (**enhanced).image.metadata.clear();
-        if ((**enhanced).gain_map_alternative) (**enhanced).gain_map_alternative->image.metadata.clear();
-      }
-      return std::move(**enhanced);
     }
 
     std::unique_ptr<jpegli_detail::DecodeContext> context;
@@ -583,6 +582,7 @@ awj::compat::expected<ImageDecodeResult, std::string> decode_bytes(
     context->rgba = std::move(*rgba);
 
     while (cinfo.output_scanline < cinfo.output_height) {
+      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
       auto* row =
           reinterpret_cast<JSAMPROW>(context->rgba.data() + cinfo.output_scanline * *stride);
       if (jpegli_read_scanlines(&cinfo, &row, 1) != 1) {
@@ -596,6 +596,8 @@ awj::compat::expected<ImageDecodeResult, std::string> decode_bytes(
     if (!image) {
       return awj::compat::unexpected{image.error()};
     }
+    if (auto restored = jpeg_xyb::restore_srgb(*image, context->icc_profile, stop); !restored)
+      return awj::compat::unexpected{restored.error()};
     if (!context->icc_profile.empty()) {
       image->metadata.push_back(MetadataBlock{.kind = MetadataKind::icc,
                                               .bytes = std::move(context->icc_profile)});
@@ -613,6 +615,20 @@ awj::compat::expected<ImageDecodeResult, std::string> decode_bytes(
   } catch (const std::filesystem::filesystem_error&) {
     return awj::compat::unexpected{"JPG 解码文件系统访问失败。"};
   }
+}
+
+awj::compat::expected<ImageDecodeResult, std::string> decode_bytes(
+    std::span<const std::byte> bytes, std::string_view source_name,
+    bool copy_metadata_payloads, bool native_pixels = false,
+    GainMapDecodeMode gain_map_mode = GainMapDecodeMode::hdr_only, awj::compat::stop_token stop = {}) {
+  auto enhanced = decode_jpeg_gain_map(bytes, stop, 1, gain_map_mode);
+  if (!enhanced) return awj::compat::unexpected{enhanced.error()};
+  if (!*enhanced) return decode_component(bytes, source_name, copy_metadata_payloads, native_pixels, stop);
+  if (!copy_metadata_payloads) {
+    (**enhanced).image.metadata.clear();
+    if ((**enhanced).gain_map_alternative) (**enhanced).gain_map_alternative->image.metadata.clear();
+  }
+  return std::move(**enhanced);
 }
 
 }  // namespace jpegli_detail
@@ -703,7 +719,7 @@ class JpegliImageDecoder final : public ImageDecoder {
       return awj::compat::unexpected{bytes.error()};
     }
     return jpegli_detail::decode_bytes(*bytes, display_path_for_user(path),
-        options.copy_metadata_payloads.value_or(true), options.native_pixels, options.gain_map_mode);
+        options.copy_metadata_payloads.value_or(true), options.native_pixels, options.gain_map_mode, options.stop_token);
   }
 
   awj::compat::expected<ImageDecodeResult, std::string> decode_memory(
@@ -711,7 +727,7 @@ class JpegliImageDecoder final : public ImageDecoder {
       std::string_view source_name,
       DecodeOptions options = {}) const override {
     return jpegli_detail::decode_bytes(
-        bytes, source_name, options.copy_metadata_payloads.value_or(true), options.native_pixels, options.gain_map_mode);
+        bytes, source_name, options.copy_metadata_payloads.value_or(true), options.native_pixels, options.gain_map_mode, options.stop_token);
   }
 };
 
@@ -720,7 +736,7 @@ class JpegliImageEncoder final : public ImageEncoder {
   [[nodiscard]] std::string_view id() const noexcept override { return "jpegli"; }
 
   [[nodiscard]] CodecCapabilities capabilities() const override {
-    return CodecCapabilities{.output_format = OutputFormat::jpgli,
+    return CodecCapabilities{.output_format = OutputFormat::jpg,
                              .features = CodecFeature::visual_quality_search,
                              .min_quality = 1,
                              .max_quality = 100,
@@ -746,7 +762,7 @@ class JpegliImageEncoder final : public ImageEncoder {
         return awj::compat::unexpected{
             "JPG 渐进 JPEG 需要优化哈夫曼表；若要关闭优化，请将渐进设为 0。"};
       }
-      if (!supports_chroma_mode(OutputFormat::jpgli, settings.chroma_mode)) {
+      if (!supports_chroma_mode(OutputFormat::jpg, settings.chroma_mode)) {
         return awj::compat::unexpected{"JPG 不支持 400；请使用 auto/444/422/420。"};
       }
       const auto effective_chroma =
@@ -775,8 +791,7 @@ class JpegliImageEncoder final : public ImageEncoder {
       if (!plane) {
         return awj::compat::unexpected{plane.error()};
       }
-      if (image.width > static_cast<std::size_t>(std::numeric_limits<JDIMENSION>::max()) ||
-          image.height > static_cast<std::size_t>(std::numeric_limits<JDIMENSION>::max())) {
+      if (image.width > JPEG_MAX_DIMENSION || image.height > JPEG_MAX_DIMENSION) {
         return awj::compat::unexpected{"JPG encoder 输入尺寸超过 libjpeg API 限制。"};
       }
 
@@ -793,6 +808,10 @@ class JpegliImageEncoder final : public ImageEncoder {
 
       auto essential_icc = jpegli_detail::prepare_essential_sdr_icc(image, settings, stop_token);
       if (!essential_icc) return awj::compat::unexpected{essential_icc.error()};
+      const auto output_icc = settings.jpegli_xyb ? jpeg_xyb::profile() : essential_icc->bytes();
+      jpeg_xyb::Scanline xyb;
+      if (settings.jpegli_xyb && (output_icc.empty() || !xyb.prepare(image.width)))
+        return awj::compat::unexpected{"JPG XYB 初始化 ICC 或扫描行缓冲区失败。"};
       unsigned char* output = nullptr;
       unsigned long output_size = 0;
       jpegli_detail::MallocCleanup output_cleanup{};
@@ -833,8 +852,9 @@ class JpegliImageEncoder final : public ImageEncoder {
       jpegli_set_quality(&cinfo, final_quality, TRUE);
       jpegli_set_progressive_level(&cinfo, settings.jpegli_progressive_level);
       cinfo.optimize_coding = settings.jpegli_optimize_huffman ? TRUE : FALSE;
+      if (settings.jpegli_xyb) jpegli_set_input_format(&cinfo, JPEGLI_TYPE_FLOAT, JPEGLI_NATIVE_ENDIAN);
       jpegli_start_compress(&cinfo, TRUE);
-      if (auto metadata = jpegli_detail::write_metadata(cinfo, image, settings, essential_icc->bytes()); !metadata) {
+      if (auto metadata = jpegli_detail::write_metadata(cinfo, image, settings, output_icc); !metadata) {
         return awj::compat::unexpected{metadata.error()};
       }
 
@@ -851,7 +871,9 @@ class JpegliImageEncoder final : public ImageEncoder {
         } else {
           data = rgb_input.data() + y * row_stride;
         }
-        JSAMPROW row = const_cast<JSAMPROW>(reinterpret_cast<const JSAMPLE*>(data));
+        JSAMPROW row = settings.jpegli_xyb
+            ? reinterpret_cast<JSAMPROW>(xyb.convert(data, image.width))
+            : const_cast<JSAMPROW>(reinterpret_cast<const JSAMPLE*>(data));
         if (jpegli_write_scanlines(&cinfo, &row, 1) != 1) {
           return awj::compat::unexpected{"JPG scanline 写入未推进。"};
         }
@@ -871,7 +893,15 @@ class JpegliImageEncoder final : public ImageEncoder {
 
       auto diagnostics = diagnostics_from_settings(settings);
       jpegli_detail::record_essential_sdr_icc(diagnostics, *essential_icc, image);
-      if (!settings.jpegli_xyb) {
+      if (settings.jpegli_xyb) {
+        diagnostics.applied_icc = "essential-xyb";
+        diagnostics.color_metadata_source = "jpegli-xyb-icc";
+        diagnostics.color_reason = "线性 sRGB 转为 XYB，使用 RGB 分量标识和必要的 XYB ICC";
+        diagnostics.applied_matrix_coefficients = 0;
+        diagnostics.applied_color_range = 1;
+        diagnostics.applied_chroma = effective_chroma == ChromaMode::auto_keep
+            ? "XYB 2x2/2x2/1x1" : chroma_mode_name(effective_chroma);
+      } else {
         diagnostics.applied_matrix_coefficients = 6;
         diagnostics.applied_color_range = 1;
         diagnostics.applied_chroma = chroma_mode_name(effective_chroma);

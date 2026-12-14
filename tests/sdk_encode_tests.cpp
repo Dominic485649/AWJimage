@@ -88,8 +88,8 @@ int main() {
     awj_context_destroy(bounded);
     CHECK(awj::encoding_defaults::memory_limits_unlocked());
   }
-  for (uint32_t codec : {AWJ_CODEC_PNG, AWJ_CODEC_WEBP, AWJ_CODEC_JXL, AWJ_CODEC_JPEGLI, AWJ_CODEC_AVIF}) {
-    options.codec = codec; options.quality = codec == AWJ_CODEC_JPEGLI ? 90 : 100;
+  for (uint32_t codec : {AWJ_CODEC_PNG, AWJ_CODEC_WEBP, AWJ_CODEC_JXL, AWJ_CODEC_JPG, AWJ_CODEC_AVIF}) {
+    options.codec = codec; options.quality = codec == AWJ_CODEC_JPG ? 90 : 100;
     options.lossless = codec == AWJ_CODEC_PNG || codec == AWJ_CODEC_WEBP || codec == AWJ_CODEC_JXL;
     options.copy_policy = AWJ_COPY_ALLOW_REQUIRED;
     {
@@ -115,7 +115,7 @@ int main() {
     CHECK(std::memcmp(pixels, original.data(), size) == 0);
     awj_result_release(result);
   }
-  options.codec = AWJ_CODEC_JPEGLI; options.lossless = 1;
+  options.codec = AWJ_CODEC_JPG; options.lossless = 1;
   CHECK(awj_encode(context, frame, &options, &result) == AWJ_UNSUPPORTED && !result);
   awj_frame_release(frame);
   // 负 stride 兼容路径输出垂直翻转像素；严格模式不能偷偷重排。
@@ -180,13 +180,13 @@ int main() {
   color(desc); desc.color.transfer = 8; desc.color.linear_reference_white_nits = 80; desc.color.alpha = AWJ_ALPHA_STRAIGHT;
   desc.planes[0] = {reinterpret_cast<const uint8_t*>(half.data()), sizeof(half), 0, 16};
   CHECK(awj_frame_create(context, &desc, nullptr, &frame) == AWJ_OK);
-  for (uint32_t codec : {AWJ_CODEC_PNG, AWJ_CODEC_JXL, AWJ_CODEC_AVIF, AWJ_CODEC_JPEGLI, AWJ_CODEC_WEBP}) {
+  for (uint32_t codec : {AWJ_CODEC_PNG, AWJ_CODEC_JXL, AWJ_CODEC_AVIF, AWJ_CODEC_JPG, AWJ_CODEC_WEBP}) {
     options.codec = codec; options.bit_depth = 0; options.lossless = 0; options.quality = 85;
     CHECK(awj_encode(context, frame, &options, &result) == AWJ_OK);
     auto decoded = decoder(codec)->decode_memory({reinterpret_cast<const std::byte*>(awj_result_data(result)), static_cast<size_t>(awj_result_size(result))}, "scrgb-half",
         {.gain_map_mode = awj::GainMapDecodeMode::preserve_both});
     CHECK(decoded && decoded->image.width == 2 && decoded->image.height == 2 && half == saved_half);
-    CHECK(decoded->gain_map_alternative.has_value() == (codec == AWJ_CODEC_JPEGLI));
+    CHECK(decoded->gain_map_alternative.has_value() == (codec == AWJ_CODEC_JPG));
     auto signal = awj::hdr::has_explicit_hdr_signal(decoded->image);
     CHECK(signal && *signal == (codec != AWJ_CODEC_WEBP));
     awj_result_release(result);
@@ -205,14 +205,14 @@ int main() {
     desc.color.primaries = primaries; desc.color.transfer = transfer;
     desc.planes[0] = {reinterpret_cast<const uint8_t*>(hdr_pixels.data()), sizeof(hdr_pixels), 0, width * 8};
     CHECK(awj_frame_create(context, &desc, nullptr, &frame) == AWJ_OK);
-    for (uint32_t codec : {AWJ_CODEC_PNG, AWJ_CODEC_JXL, AWJ_CODEC_AVIF, AWJ_CODEC_JPEGLI, AWJ_CODEC_WEBP}) {
+    for (uint32_t codec : {AWJ_CODEC_PNG, AWJ_CODEC_JXL, AWJ_CODEC_AVIF, AWJ_CODEC_JPG, AWJ_CODEC_WEBP}) {
       options.codec = codec; options.bit_depth = 0; options.lossless = 0; options.quality = 90;
       CHECK(awj_encode(context, frame, &options, &result) == AWJ_OK && result);
       auto decoded = decoder(codec)->decode_memory({reinterpret_cast<const std::byte*>(awj_result_data(result)), static_cast<size_t>(awj_result_size(result))}, "single-hdr-policy",
           {.gain_map_mode = awj::GainMapDecodeMode::preserve_both});
       CHECK(decoded && decoded->image.width == width && decoded->image.height == height);
-      CHECK(decoded->gain_map_alternative.has_value() == (codec == AWJ_CODEC_JPEGLI));
-      CHECK(decoded->image.source_info && decoded->image.source_info->source_has_gain_map == (codec == AWJ_CODEC_JPEGLI));
+      CHECK(decoded->gain_map_alternative.has_value() == (codec == AWJ_CODEC_JPG));
+      CHECK(decoded->image.source_info && decoded->image.source_info->source_has_gain_map == (codec == AWJ_CODEC_JPG));
       auto signal = awj::hdr::has_explicit_hdr_signal(decoded->image);
       CHECK(signal && *signal == (codec != AWJ_CODEC_WEBP));
       CHECK(hdr_pixels == saved_hdr);

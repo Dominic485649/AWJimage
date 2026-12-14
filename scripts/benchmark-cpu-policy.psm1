@@ -1,18 +1,5 @@
 Set-StrictMode -Version Latest
 
-function Test-AwjBenchmarkLegacyCpuControl {
-    param([AllowEmptyString()][string]$HelpText)
-    # 只兼容被比较的旧程序；新版应用不重新接受已删除的 GPU 参数。
-    return [regex]::IsMatch($HelpText, '(?m)^\s*--no-visual-quality-gpu(?:\s|$)')
-}
-
-function Get-AwjBenchmarkLegacyCpuControl {
-    param([Parameter(Mandatory)][string]$Executable)
-    $help = (& $Executable --help 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) { throw "无法核对基准程序的 CPU 控制能力：$Executable" }
-    return Test-AwjBenchmarkLegacyCpuControl -HelpText $help
-}
-
 function Assert-AwjBenchmarkCpuRows {
     param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows)
     foreach ($row in $Rows) {
@@ -43,4 +30,4 @@ function Get-AwjBenchmarkSummaryPath {
     return $found[0]
 }
 
-Export-ModuleMember -Function Test-AwjBenchmarkLegacyCpuControl, Get-AwjBenchmarkLegacyCpuControl, Assert-AwjBenchmarkCpuRows, Get-AwjBenchmarkSummaryPath
+Export-ModuleMember -Function Assert-AwjBenchmarkCpuRows, Get-AwjBenchmarkSummaryPath

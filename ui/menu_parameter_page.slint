@@ -21,7 +21,7 @@ export component MenuParameterPage inherits Rectangle {
     callback install-context-menu-requested();
     in-out property <bool> menu-allow-wic-fallback;
     in-out property <int> menu-alpha-policy-index;
-    in-out property <int> menu-avif-color-representation-index;
+    in-out property <int> menu-color-representation-index;
     in-out property <int> menu-avif-encoder-index;
     in-out property <string> menu-bit-depth-text;
     in-out property <int> menu-chroma-index;
@@ -30,7 +30,7 @@ export component MenuParameterPage inherits Rectangle {
     in-out property <bool> menu-install-avif-png-command;
     in-out property <bool> menu-jpegli-optimize-huffman;
     in-out property <int> menu-jpegli-progressive-index;
-    in-out property <bool> menu-jpegli-xyb;
+    in-out property <int> menu-gainmap-index;
     in-out property <bool> menu-jxl-jpeg-lossless;
     in-out property <string> menu-max-height-text;
     in-out property <string> menu-max-long-edge-text;
@@ -86,7 +86,7 @@ export component MenuParameterPage inherits Rectangle {
     ScrollView {
         horizontal-stretch: 1;
         vertical-stretch: 1;
-        viewport-width: parent.width;
+        viewport-width: parent.width - 16px;
         VerticalLayout {
             padding: 16px;
             spacing: 10px;
@@ -102,7 +102,7 @@ export component MenuParameterPage inherits Rectangle {
                 menu-install-avif-png-command <=> root.menu-install-avif-png-command;
                 png-suffix-toggled(checked) => { root.png-suffix-toggled(checked); }
                 alpha-policy-index <=> root.menu-alpha-policy-index;
-                avif-color-representation-index <=> root.menu-avif-color-representation-index;
+                color-representation-index <=> root.menu-color-representation-index;
                 avif-encoder-index <=> root.menu-avif-encoder-index;
                 avif-encoder-options : root.avif-encoder-options;
                 bit-depth-text <=> root.menu-bit-depth-text;
@@ -125,7 +125,7 @@ export component MenuParameterPage inherits Rectangle {
                 hint-violet : root.hint-violet;
                 jpegli-optimize-huffman <=> root.menu-jpegli-optimize-huffman;
                 jpegli-progressive-index <=> root.menu-jpegli-progressive-index;
-                jpegli-xyb <=> root.menu-jpegli-xyb;
+                gainmap-index <=> root.menu-gainmap-index;
                 jxl-jpeg-lossless <=> root.menu-jxl-jpeg-lossless;
                 max-height-text <=> root.menu-max-height-text;
                 max-long-edge-text <=> root.menu-max-long-edge-text;

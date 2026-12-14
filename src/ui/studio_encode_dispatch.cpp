@@ -377,15 +377,7 @@ void begin_queue_conversion_run(slint::ComponentWeakHandle<AwjStudio> weak,
                     queue_index_for_run_index(*state, event.index)) {
               auto& item = state->queue_items[*queue_index];
               item.log_text = to_shared(line);
-              // 跨进程约定：这里嗅探的是 AWJ CLI 子进程 stdout 里的中文子串，
-              // 生产方在 pipeline.ixx:461（", 未达标兜底"）。子进程的输出与日志
-              // 固定为中文、不跟随界面语言，本判断才成立——1.0.0 的双语只覆盖
-              // 界面标签。如果以后要翻译 worker 输出，必须先把这里换成不随语言
-              // 变化的机器可读信号（稳定 ASCII 标记，或把
-              // visual_quality_target_met 走 awj::BatchProgress 结构化通道传上来），
-              // 否则视觉质量未达标的行会静默不再标警告，且不会有编译错误。
-              item.warning = item.warning ||
-                             line.find("未达标") != std::string::npos;
+              item.warning = item.warning || event.warning;
               awj::ui::replace_queue_row(app, state->task_rows, *queue_index,
                                         make_queue_task_row(item, *queue_index));
             }
@@ -1168,7 +1160,7 @@ TaskRow task_row_from_result(const awj::EncodeResult& result) {
     } else if (ext == L".jxl") {
       inferred = awj::OutputFormat::jxl;
     } else if (result.encoder_id == "jpegli") {
-      inferred = awj::OutputFormat::jpgli;
+      inferred = awj::OutputFormat::jpg;
     }
     output_format = awj::output_format_name(inferred);
   }

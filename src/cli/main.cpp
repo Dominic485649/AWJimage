@@ -31,6 +31,18 @@
 #include <fcntl.h>
 #include <io.h>
 #include <windows.h>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+#pragma comment(lib, "dxgi.lib")
+#else
+#include <cerrno>
+#include <poll.h>
+#include <unistd.h>
+#ifdef AWJ_CLI_DRM
+#include <fcntl.h>
+#include <xf86drm.h>
+#include <xf86drmMode.h>
+#endif
 #endif
 
 import awj.config;
@@ -41,12 +53,13 @@ import awj.pipeline;
 import awj.decoder_registry;
 import awj.preset;
 import awj.encoding_defaults;
-#ifdef _WIN32
+import awj.hdr_tonemap;
+import awj.pixel_conversion;
 import awj.image;
+import awj.large_image_plan;
 import awj.codec;
 import awj.native_backend;
 import awj.resource_planner;
-#endif
 
 namespace {
 
@@ -93,170 +106,12 @@ void signal_handler(int) {
 
 #endif
 
-#ifdef _WIN32
-struct WgcStdinSpec {
-  std::uint32_t width{};
-  std::uint32_t height{};
-};
-
-std::expected<std::uint32_t, std::string> parse_wgc_dimension(
-    std::wstring_view value) {
-  if (value.empty() || value.size() > 10) {
-    return std::unexpected{"WGC 尺寸必须是正整数。"};
-  }
-  std::uint64_t parsed = 0;
-  for (const wchar_t ch : value) {
-    if (ch < L'0' || ch > L'9' ||
-        parsed > (std::numeric_limits<std::uint32_t>::max() -
-                  static_cast<std::uint32_t>(ch - L'0')) /
-                     10u) {
-      return std::unexpected{"WGC 尺寸必须是 1 到 4294967295 的整数。"};
-    }
-    parsed = parsed * 10u + static_cast<std::uint32_t>(ch - L'0');
-  }
-  if (parsed == 0) return std::unexpected{"WGC 尺寸不能为零。"};
-  return static_cast<std::uint32_t>(parsed);
-}
-
-std::expected<std::optional<WgcStdinSpec>, std::string> extract_wgc_stdin_spec(
-    std::vector<std::wstring>& args) {
-  std::vector<std::wstring> filtered;
-  filtered.reserve(args.size());
-  std::optional<WgcStdinSpec> result;
-  bool explicit_input = false;
-  for (std::size_t index = 0; index < args.size(); ++index) {
-    auto option = args[index];
-    std::ranges::transform(option, option.begin(), [](wchar_t ch) {
-      return static_cast<wchar_t>(std::towlower(ch));
-    });
-    if (option == L"-i" || option == L"--input") explicit_input = true;
-    if (option != L"--stdin-wgc-rgba16f") {
-      filtered.push_back(std::move(args[index]));
-      continue;
-    }
-    if (result) return std::unexpected{"--stdin-wgc-rgba16f 只能出现一次。"};
-    if (++index >= args.size()) {
-      return std::unexpected{"--stdin-wgc-rgba16f 需要 <宽>x<高>。"};
-    }
-    const auto separator = args[index].find_first_of(L"xX");
-    if (separator == std::wstring::npos ||
-        args[index].find_first_of(L"xX", separator + 1) != std::wstring::npos) {
-      return std::unexpected{"--stdin-wgc-rgba16f 尺寸应为 <宽>x<高>。"};
-    }
-    auto width = parse_wgc_dimension(std::wstring_view{args[index]}.substr(0, separator));
-    auto height = parse_wgc_dimension(std::wstring_view{args[index]}.substr(separator + 1));
-    if (!width || !height) {
-      return std::unexpected{!width ? width.error() : height.error()};
-    }
-    result = WgcStdinSpec{.width = *width, .height = *height};
-  }
-  if (result && explicit_input) {
-    return std::unexpected{"--stdin-wgc-rgba16f 不能与 -i/--input 同时使用。"};
-  }
-  args = std::move(filtered);
-  return result;
-}
-
-std::expected<std::size_t, std::string> read_stdin_bytes(std::span<std::byte> bytes, std::stop_token stop) {
-  const auto input = GetStdHandle(STD_INPUT_HANDLE);
-  if (!input || input == INVALID_HANDLE_VALUE) return std::unexpected{"stdin 句柄无效。"};
-  const auto type = GetFileType(input);
-  if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) return std::unexpected{"WGC stdin 必须来自二进制管道或文件。"};
-  while (!stop.stop_requested()) {
-    DWORD available = static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 65536));
-    if (type == FILE_TYPE_PIPE) {
-      if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr)) {
-        if (GetLastError() == ERROR_BROKEN_PIPE) return 0;
-        return std::unexpected{"查询 WGC stdin 管道失败。"};
-      }
-      if (!available) { std::this_thread::sleep_for(std::chrono::milliseconds{2}); continue; }
-      available = static_cast<DWORD>(std::min<std::size_t>(available, std::min<std::size_t>(bytes.size(), 65536)));
-    }
-    DWORD received{};
-    if (!ReadFile(input, bytes.data(), available, &received, nullptr)) {
-      if (GetLastError() == ERROR_BROKEN_PIPE) return 0;
-      return std::unexpected{"读取 WGC stdin 失败。"};
-    }
-    return static_cast<std::size_t>(received);
-  }
-  return std::unexpected{"任务已取消。"};
-}
-
-std::expected<awj::ImageDecodeResult, std::string> read_wgc_stdin(
-    const WgcStdinSpec& spec, std::uint64_t memory_limit_bytes, std::stop_token stop) {
-  const auto stride = static_cast<std::uint64_t>(spec.width) * 8;
-  const auto maximum = std::min<std::uint64_t>(awj::encoding_defaults::effective_max_input_file_bytes(), SIZE_MAX);
-  if (!stride || !spec.height || stride > maximum || spec.height > maximum / stride ||
-      (memory_limit_bytes && spec.height > memory_limit_bytes / stride))
-    return std::unexpected{"WGC stdin 帧超过输入或配置内存上限。"};
-  awj::ImageDecodeResult decoded;
-  decoded.decoder_id = "stdin-wgc-memory";
-  auto& image = decoded.image;
-  image.width = spec.width; image.height = spec.height;
-  image.pixel_format = awj::PixelFormat::rgba; image.bit_depth = 16;
-  image.alpha_mode = awj::AlphaMode::straight;
-  image.sample_representation = awj::SampleRepresentation::ieee_half_float;
-  image.source_info = awj::ImageSourceInfo{.pixel_format = awj::PixelFormat::rgba, .bit_depth = 16,
-      .color_primaries = 1, .transfer_characteristics = 8, .matrix_coefficients = 0, .color_range = 1,
-      .has_hdr_metadata = true, .color_metadata_source = "wgc-scrgb-half-linear", .linear_reference_white_nits = 80};
-  image.planes.resize(1);
-  auto& plane = image.planes[0]; plane.stride = static_cast<std::size_t>(stride);
-  plane.bytes.resize(static_cast<std::size_t>(stride * spec.height));
-  std::size_t offset{};
-  while (offset < plane.bytes.size()) {
-    auto received = read_stdin_bytes(std::span{plane.bytes}.subspan(offset), stop);
-    if (!received) return std::unexpected{received.error()};
-    if (!*received) return std::unexpected{"WGC stdin 数据短于声明的单帧。"};
-    offset += *received;
-  }
-  std::byte extra{};
-  auto tail = read_stdin_bytes({&extra, 1}, stop);
-  if (!tail) return std::unexpected{tail.error()};
-  if (*tail) return std::unexpected{"WGC stdin 数据长于声明的单帧；多帧请使用 awj-stream。"};
-  return decoded;
-}
-
-std::expected<int, std::string> run_wgc_memory(const WgcStdinSpec& spec, awj::AppConfig config, std::stop_token stop) {
-  if (config.output_dir.empty()) return std::unexpected{"--stdin-wgc-rgba16f 必须显式指定 -o/--output。"};
-  if (config.output_template.find(L"{sha256") != std::wstring::npos)
-    return std::unexpected{"内存 stdin 不提供原输入文件的 SHA-256 模板；请使用帧号或普通名称。"};
-  if (auto frozen = awj::freeze_operation_memory_policy(config); !frozen)
-    return std::unexpected{frozen.error()};
-  const awj::encoding_defaults::ScopedMemoryPolicy memory_scope{*config.runtime_memory_policy};
-  const auto resolved_memory_limit = awj::checked_effective_memory_limit(config);
-  if (!resolved_memory_limit) return std::unexpected{resolved_memory_limit.error()};
-  const auto memory_limit = *resolved_memory_limit;
-  auto decoded = read_wgc_stdin(spec, memory_limit, stop);
-  if (!decoded) return std::unexpected{decoded.error()};
-  const auto input_bytes = decoded->image.planes[0].bytes.size();
-  std::uint64_t hash = 14695981039346656037ull;
-  for (const auto byte : decoded->image.planes[0].read_bytes()) { hash ^= std::to_integer<unsigned char>(byte); hash *= 1099511628211ull; }
-  std::mt19937_64 random{static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
-  config.input_path = L"stdin-wgc-rgba16f.awsraw"; // 仅作为最终文件命名提示，不创建/打开此文件。
-  config.write_log = false; config.write_summary = false;
-  awj::FileLogger logger{{}, false};
-  const auto resources = awj::plan_resources({.automatic_thread_budget = std::max(1, config.max_jobs),
-      .file_count = 1, .memory_limit_bytes = memory_limit, .estimated_bytes_per_file = input_bytes});
-  awj::NativeBackend backend{config, logger, resources};
-  auto encoded = backend.encode_memory(std::move(*decoded), stop);
-  if (!encoded) return std::unexpected{encoded.error()};
-  const auto source = awj::make_image_file(0, config.input_path, {}, input_bytes, random, std::format(L"{:016x}", hash));
-  auto output = awj::resolve_collision_output_path(awj::output_path_for(config, source), config.collision_mode, nullptr, awj::output_extension_for(config));
-  if (!output) return std::unexpected{output.error()};
-  std::error_code error;
-  if (config.collision_mode == awj::CollisionMode::skip && std::filesystem::exists(*output, error) && !error) return 0;
-  auto written = awj::native_backend_detail::write_output_bytes(*output, encoded->encoded.bytes,
-      config.collision_mode == awj::CollisionMode::overwrite, stop);
-  if (!written) return std::unexpected{written.error()};
-  std::println("[OK] {}", awj::display_path_for_user(*output));
-  return 0;
-}
-#endif
+#include "scrgb_pipe.inc"
 
 }  // namespace
 
 void print_line(std::string_view text) {
-  std::println("{}", text);
+  awj::write_cli_line(text);
 }
 
 int list_user_presets_for_cli() {
@@ -266,9 +121,9 @@ int list_user_presets_for_cli() {
     return 1;
   }
   if (catalog->presets.empty()) {
-    print_line("[INFO] 未找到有效用户预设。预设目录位于程序同目录 preset/。");
+    print_line(awj::message("[INFO] 未找到有效用户预设。预设目录位于程序同目录 preset/。", "[INFO] No valid presets in the preset/ directory beside AWJ."));
   } else {
-    print_line("[INFO] 可用用户预设：");
+    print_line(awj::message("[INFO] 可用用户预设：", "[INFO] Available presets"));
     for (const auto& preset : catalog->presets) {
       print_line(std::format("  {}{}", preset.name,
                              preset.description.empty()
@@ -294,6 +149,34 @@ std::expected<Value, std::string> capture_expected(Function&& fn) noexcept {
 }
 
 int run_cli_args(std::vector<std::wstring> args) {
+  awj::cli_binary_output = false;
+  awj::cli_worker_output = false;
+  awj::cli_chinese = awj::system_chinese();
+  bool invalid_lang = false, text_action = false;
+  std::wstring unknown_option;
+  std::vector<std::wstring> filtered;
+  filtered.reserve(args.size());
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    const auto key = awj::config_detail::lower_copy(args[i]);
+    if (key == L"--stdout-scrgb" || ((key == L"-o" || key == L"--output") && i + 1 < args.size() && args[i + 1] == L"-"))
+      awj::cli_binary_output = true;
+    if (key.starts_with(L"--studio-")) awj::cli_worker_output = true;
+    if (key == L"--lang") {
+      if (++i == args.size()) { invalid_lang = true; break; }
+      const auto lang = awj::parse_language(args[i]);
+      if (!lang) invalid_lang = true;
+      else awj::cli_chinese = *lang == awj::Language::system ? awj::system_chinese() : *lang == awj::Language::zh;
+      continue;
+    }
+    if (key.starts_with(L"-") && key != L"-" && !awj::cli_worker_output &&
+        !awj::cli_option(awj::config_detail::narrow_ascii_for_diagnostics(key)) && unknown_option.empty())
+      unknown_option = args[i];
+    if (key == L"--help" || key == L"-h" || key == L"--help-all" || key == L"--version" ||
+        key == L"-v" || key == L"--list-presets") text_action = true;
+    filtered.push_back(std::move(args[i]));
+    if (awj::cli_takes_value(key) && i + 1 < args.size()) filtered.push_back(std::move(args[++i]));
+  }
+  args = std::move(filtered);
   g_cli_stop_source = std::stop_source{};
   g_cli_stop_requested.store(false, std::memory_order_release);
 #ifndef _WIN32
@@ -304,25 +187,35 @@ int run_cli_args(std::vector<std::wstring> args) {
   SetConsoleOutputCP(CP_UTF8);
   SetConsoleCP(CP_UTF8);
   if (!SetConsoleCtrlHandler(console_control_handler, TRUE)) {
-    print_line("[WARN] Ctrl+C 取消处理注册失败，继续运行。");
+    print_line(awj::message("[WARN] Ctrl+C 取消处理注册失败，继续运行。", "[WARN] Could not register Ctrl+C handling."));
   }
 #else
   std::signal(SIGINT, signal_handler);
 #endif
 
   try {
+    if (invalid_lang || (awj::cli_binary_output && text_action)) {
+      print_line(invalid_lang ? awj::message("[FAIL] --lang 只支持 auto、zh、en。", "[FAIL] --lang accepts auto, zh or en.")
+                              : awj::message("[FAIL] 二进制输出不能与文本查询混用。", "[FAIL] Text queries cannot use binary stdout."));
+      return 1;
+    }
+    if (text_action && !unknown_option.empty()) {
+      print_line(awj::message_format("[FAIL] 未知参数: {}", "[FAIL] Unknown option: {}",
+          awj::config_detail::narrow_ascii_for_diagnostics(unknown_option)));
+      return 1;
+    }
     if (args.empty()) {
       awj::print_help();
       return 0;
     }
     if (!args.empty() && args.front() == L"--studio-probe-image") {
       if (args.size() < 3 || (args[2] != L"wic" && args[2] != L"native")) {
-        print_line("图片尺寸探测参数无效。");
+        print_line(awj::message("图片尺寸探测参数无效。", "Invalid image probe arguments."));
         return 1;
       }
       auto probe = awj::parse_arguments(std::vector<std::wstring>{args.begin() + 3, args.end()});
       if (!probe || probe->should_exit) {
-        print_line(probe ? "图片尺寸探测参数无效。" : probe.error());
+        print_line(probe ? awj::message("图片尺寸探测参数无效。", "Invalid image probe arguments.") : probe.error());
         return 1;
       }
       const auto policy = awj::operation_memory_policy(probe->config);
@@ -338,13 +231,11 @@ int run_cli_args(std::vector<std::wstring> args) {
       return list_user_presets_for_cli();
     }
 
-#ifdef _WIN32
-    auto wgc_stdin = extract_wgc_stdin_spec(args);
-    if (!wgc_stdin) {
-      print_line(std::format("[FAIL] {}", wgc_stdin.error()));
+    auto pipe = extract_pipe_options(args);
+    if (!pipe) {
+      print_line(std::format("[FAIL] {}", pipe.error()));
       return 1;
     }
-#endif
 
     auto parsed = awj::parse_arguments_with_user_preset(args);
     if (!parsed) {
@@ -362,7 +253,7 @@ int run_cli_args(std::vector<std::wstring> args) {
       return 1;
     }
     if (!parsed->config.cpu_affinity.empty()) {
-      print_line(std::format("[INFO] CPU affinity: {} logical CPUs; thread budget {}.",
+      print_line(awj::message_format("[INFO] CPU 亲和性为 {} 个逻辑 CPU，线程预算为 {}。", "[INFO] CPU affinity: {} logical CPUs, thread budget {}.",
           parsed->config.cpu_affinity.size(), parsed->config.max_jobs));
     }
 #ifndef _WIN32
@@ -405,11 +296,9 @@ int run_cli_args(std::vector<std::wstring> args) {
 #endif
     const auto exit_code = capture_expected<int>([&]() -> std::expected<int, std::string> {
       const auto token = g_cli_stop_source.get_token();
-#ifdef _WIN32
-      if (*wgc_stdin) return run_wgc_memory(**wgc_stdin, parsed->config, token);
-#endif
+      if (pipe->active()) return run_pipe(*pipe, parsed->config, token);
 #ifdef AWJ_MEMORY_CLI_ONLY
-      return std::unexpected{"此无 GUI 验证目标仅接受 --stdin-wgc-rgba16f。"};
+      return std::unexpected{awj::message("此无 GUI 验证目标仅接受 --stdin-scrgb。", "This test executable accepts scRGB only.")};
 #else
       if (parsed->config.output_policy == awj::OutputPolicy::shell &&
           !parsed->shell_inputs.empty()) {
@@ -425,7 +314,7 @@ int run_cli_args(std::vector<std::wstring> args) {
 #endif
     if (!exit_code) {
       if (exit_code.error().empty()) {
-        print_line("[FAIL] 运行时异常，程序已安全退出。");
+        print_line(awj::message("[FAIL] 运行时异常，程序已安全退出。", "[FAIL] Unexpected runtime error."));
       } else {
         print_line(std::format("[FAIL] {}", exit_code.error()));
       }
@@ -433,10 +322,10 @@ int run_cli_args(std::vector<std::wstring> args) {
     }
     return *exit_code;
   } catch (const std::exception&) {
-    print_line("[FAIL] 运行时异常，程序已安全退出。");
+    print_line(awj::message("[FAIL] 运行时异常，程序已安全退出。", "[FAIL] Unexpected runtime error."));
     return 1;
   } catch (...) {
-    print_line("[FAIL] 未知异常，程序已安全退出。");
+    print_line(awj::message("[FAIL] 未知异常，程序已安全退出。", "[FAIL] Unknown exception."));
     return 1;
   }
 }

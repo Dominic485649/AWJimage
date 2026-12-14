@@ -21,6 +21,7 @@
 #include "window_geometry.h"
 
 import awj.core;
+import awj.config;
 import awj.encoding_defaults;
 import awj.studio_defaults;
 
@@ -50,7 +51,7 @@ StudioConfigSnapshot capture_studio_config(const AwjStudio& app,
                                            const UiState* state) {
   StudioConfigSnapshot snapshot{
       .theme_index = app.get_theme_index(),
-      .language_index = app.get_language_index(),
+      .language_index = app.get_language_preference(),
       .ui_font_family = shared_to_string(app.get_ui_font_family()),
       .queue_preset_file = state != nullptr ? state->queue_preset_file : std::string{},
       .queue_options = {.collision_index = app.get_collision_index()},
@@ -214,14 +215,14 @@ awj::compat::expected<void, std::string> apply_menu_config_values(
           menu_config_key(prefix, "avif_encoder_index"))};
     }
     if (param.avif_encoder_index == 2) param.avif_encoder_index = 1;
-    if (auto r = one(apply_int(menu_config_key(prefix, "avif_color_representation_index"), 0, 2, param.avif_color_representation_index)); !r) return r;
+    if (auto r = one(apply_int(menu_config_key(prefix, "color_representation_index"), 0, 2, param.color_representation_index)); !r) return r;
     if (auto r = one(apply_int(menu_config_key(prefix, "chroma_index"), 0, 4, param.chroma_index)); !r) return r;
     param.chroma_index = normalized_parameter_chroma_index(
-        static_cast<int>(i), param.chroma_index, param.avif_color_representation_index);
+        static_cast<int>(i), param.chroma_index, param.color_representation_index);
     if (auto r = one(apply_int(menu_config_key(prefix, "alpha_policy_index"), 0, 2, param.alpha_policy_index)); !r) return r;
     if (auto r = one(apply_int(menu_config_key(prefix, "jpegli_progressive_index"), 0, 2, param.jpegli_progressive_index)); !r) return r;
     if (auto r = one(apply_bool(menu_config_key(prefix, "jpegli_optimize_huffman"), param.jpegli_optimize_huffman)); !r) return r;
-    if (auto r = one(apply_bool(menu_config_key(prefix, "jpegli_xyb"), param.jpegli_xyb)); !r) return r;
+    if (auto r = one(apply_int(menu_config_key(prefix, "gainmap_index"), 0, 6, param.gainmap_index)); !r) return r;
     if (auto r = one(apply_bool(menu_config_key(prefix, "jxl_jpeg_lossless"), param.jxl_jpeg_lossless)); !r) return r;
     if (auto r = one(apply_bool(menu_config_key(prefix, "strip_metadata"), param.strip_metadata)); !r) return r;
     if (auto r = one(apply_bool(menu_config_key(prefix, "allow_wic_fallback"), param.allow_wic_fallback)); !r) return r;
@@ -283,11 +284,13 @@ awj::compat::expected<void, std::string> apply_studio_config_file(AwjStudio& app
       !result) {
     return result;
   }
-  if (auto result = apply(apply_config_int(app, *values, "language_index", 0, 1,
-                                           &AwjStudio::set_language_index));
+  if (auto result = apply(apply_config_int(app, *values, "language_index", 0, 2,
+                                           &AwjStudio::set_language_preference));
       !result) {
     return result;
   }
+  app.set_language_index(app.get_language_preference() == 2
+      ? (awj::system_chinese() ? 0 : 1) : app.get_language_preference());
   if (auto result = apply(apply_config_string(
           app, *values, "ui_font_family", &AwjStudio::set_ui_font_family));
       !result) {

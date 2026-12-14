@@ -38,17 +38,17 @@ function Invoke-Awj([string]$Program, [string[]]$Arguments) {
 }
 
 $program = Join-Path $alone 'AWJ.com'
-$help = Invoke-Awj $program @('--help')
-if ($help -notmatch '--format.*jpg' -or $help -notmatch '--jpeg-progressive-level') { throw 'Canonical JPG help is missing.' }
+$help = Invoke-Awj $program @('--help-all')
+if ($help -notmatch '--format.*jpg' -or $help -notmatch '--jpg-progressive') { throw 'Canonical JPG help is missing.' }
 if ($help -notmatch '--cpu-affinity') { throw 'CPU affinity help is missing.' }
 $parentMask = [Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity.ToInt64()
 $cpuId = 0
 while (($parentMask -band (1L -shl $cpuId)) -eq 0) { $cpuId++ }
 $affinityOutput = Join-Path $alone 'affinity'
-$affinityLog = Invoke-Awj $program @('--threads', '3', '--cpu-affinity', "$cpuId", '-i',
+$affinityLog = Invoke-Awj $program @('--lang', 'en', '--threads', '3', '--cpu-affinity', "$cpuId", '-i',
     (Join-Path $alone 'input.jpg'), '-o', $affinityOutput, '--format', 'jpg')
 if (-not (Test-Path -LiteralPath (Join-Path $affinityOutput 'input.jpg'))) { throw 'CLI affinity conversion failed.' }
-if ($affinityLog -notmatch 'CPU affinity: 1 logical CPUs; thread budget 3') { throw 'Explicit CLI budget was reserved after affinity.' }
+if ($affinityLog -notmatch 'CPU affinity: 1 logical CPUs, thread budget 3') { throw 'Explicit CLI budget was reserved after affinity.' }
 $invalidOutput = Join-Path $alone 'invalid-affinity'
 $invalidRejected = $false
 try { $null = Invoke-Awj $program @('--cpu-affinity', '64', '-i', (Join-Path $alone 'input.jpg'), '-o', $invalidOutput) }
@@ -56,10 +56,10 @@ catch { $invalidRejected = $_.Exception.Message -match 'CPU|cpu-affinity' }
 if (-not $invalidRejected -or (Test-Path -LiteralPath $invalidOutput)) { throw 'Invalid affinity did not fail before conversion.' }
 $probe = Invoke-Awj $program @('--studio-probe-image', (Join-Path $alone 'input.jpg'), 'native')
 if ($probe.Trim() -notmatch '^\d+ \d+$') { throw 'Standalone image probe failed.' }
-foreach ($format in @('jpg', 'jpeg', 'jpgli', 'jpegli')) {
+foreach ($format in @('jpg')) {
     $output = Join-Path $alone $format
     $null = Invoke-Awj $program @('-i', (Join-Path $alone 'input.jpg'), '-o', $output,
-        '--format', $format, '--jpeg-progressive-level', '0')
+        '--format', $format, '--jpg-progressive', '0')
     if (-not (Test-Path -LiteralPath (Join-Path $output 'input.jpg'))) { throw "Standalone $format conversion failed." }
 }
 $eventName = "Local\AWJIsolation-$PID"
@@ -77,4 +77,4 @@ $guiOutput = Join-Path $alone 'shell-gui'
 $null = Invoke-Awj $Gui @('--shell-window', '--shell-convert', '-i', (Join-Path $alone 'input.jpg'),
     '-o', $guiOutput, '--format', 'jpg')
 if (-not (Test-Path -LiteralPath (Join-Path $guiOutput 'input.jpg'))) { throw 'Shell GUI did not complete via the CLI.' }
-Write-Output 'COM-only conversion/probe, JPG aliases, worker progress, EXE forwarding and shell GUI passed.'
+Write-Output 'COM-only conversion/probe, JPG options, worker progress, EXE forwarding and shell GUI passed.'

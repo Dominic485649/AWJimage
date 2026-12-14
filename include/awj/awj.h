@@ -64,7 +64,8 @@ typedef uint32_t awj_pixel_format;
 #define AWJ_CODEC_AVIF 1u
 #define AWJ_CODEC_WEBP 2u
 #define AWJ_CODEC_JXL 3u
-#define AWJ_CODEC_JPEGLI 4u
+#define AWJ_CODEC_JPG 4u
+#define AWJ_CODEC_JPEGLI AWJ_CODEC_JPG
 #define AWJ_CODEC_PNG 5u
 
 #define AWJ_CAP_CPU_FRAMES (UINT64_C(1) << 0)

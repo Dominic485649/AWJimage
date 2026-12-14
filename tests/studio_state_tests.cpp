@@ -384,8 +384,8 @@ void config_check() {
                   .value_or(std::string{})) == 0,
           "invalid optional identity must restore the built-in preset");
   }
-  check(!parsed->contains("menu_jpgli_chroma_index") ||
-        parsed->at("menu_jpgli_chroma_index").integer == 0,
+  check(!parsed->contains("menu_jpg_chroma_index") ||
+        parsed->at("menu_jpg_chroma_index").integer == 0,
         "old JPG 400 UI cache was persisted instead of normalizing to auto");
   check(!parsed->at("show_update_changelog").boolean &&
         !parsed->at("only_show_changelog_after_update").boolean, "changelog preferences were not preserved");
@@ -398,14 +398,14 @@ void config_check() {
     value.menu_params[3].chroma_index = index;
     check(write_studio_config_file(value, defaults).has_value(), "legal JPG chroma write failed");
     const auto reloaded = awj::studio_json::parse_jsonc_config(read(path));
-    check(reloaded && (index == 0 ? !reloaded->contains("menu_jpgli_chroma_index")
-                                 : reloaded->at("menu_jpgli_chroma_index").integer == index) &&
+    check(reloaded && (index == 0 ? !reloaded->contains("menu_jpg_chroma_index")
+                                 : reloaded->at("menu_jpg_chroma_index").integer == index) &&
           reloaded->at("menu_avif_chroma_index").integer == 4,
           "format caches reinterpreted valid chroma values or leaked across formats");
   }
   for (const int representation : {1, 2}) {
     auto value = current;
-    value.menu_params[0].avif_color_representation_index = representation;
+    value.menu_params[0].color_representation_index = representation;
     check(write_studio_config_file(value, defaults).has_value(), "AVIF representation write failed");
     const auto reloaded = awj::studio_json::parse_jsonc_config(read(path));
     check(reloaded && (representation == 1

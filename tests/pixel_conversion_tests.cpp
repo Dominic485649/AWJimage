@@ -80,7 +80,7 @@ std::unique_ptr<awj::ImageEncoder> encoder(awj::OutputFormat format) {
     case awj::OutputFormat::webp: return std::make_unique<awj::WebPImageEncoder>();
     case awj::OutputFormat::jxl: return std::make_unique<awj::JXLImageEncoder>();
 #if AWJ_HAS_JPEGLI
-    case awj::OutputFormat::jpgli: return std::make_unique<awj::JpegliImageEncoder>();
+    case awj::OutputFormat::jpg: return std::make_unique<awj::JpegliImageEncoder>();
 #endif
     default: return {};
   }
@@ -93,7 +93,7 @@ std::unique_ptr<awj::ImageDecoder> decoder(awj::OutputFormat format) {
     case awj::OutputFormat::webp: return std::make_unique<awj::WebPImageDecoder>();
     case awj::OutputFormat::jxl: return std::make_unique<awj::JXLImageDecoder>();
 #if AWJ_HAS_JPEGLI
-    case awj::OutputFormat::jpgli: return std::make_unique<awj::JpegliImageDecoder>();
+    case awj::OutputFormat::jpg: return std::make_unique<awj::JpegliImageDecoder>();
 #endif
     default: return {};
   }
@@ -196,6 +196,17 @@ int check_hdr_native_gray() {
   auto yuv = awj::convert_image_pixels(logical, {.format = awj::PixelFormat::yuv420,
       .bit_depth = 12, .matrix_coefficients = 9}, {}, resources);
   if (!yuv) return fail("Native HDR YUV420 fixture conversion failed.");
+  for (const int depth : {8, 10, 12}) {
+    const auto neutral = awj::convert_image_pixels(logical, {.format = awj::PixelFormat::yuv420,
+        .bit_depth = depth, .matrix_coefficients = 9}, {}, resources);
+    if (!neutral || neutral->planes.size() < 3) return fail("Missing gray chroma planes.");
+    for (auto index : {1u, 2u}) for (std::size_t row = 0; row < 2; ++row) {
+      std::uint16_t sample = 0;
+      const auto& plane = neutral->planes[index];
+      std::memcpy(&sample, plane.bytes.data() + plane.stride * row, depth > 8 ? 2 : 1);
+      if (sample != (1u << (depth - 1))) return fail("Non-neutral grayscale chroma.");
+    }
+  }
   auto tone_yuv = awj::convert_image_pixels(*yuv, request, {}, resources);
   if (!tone_yuv || tone_yuv->source_info->transfer_characteristics != 13) return fail("Native HDR YUV tone failed.");
   for (std::size_t i = 0; i < expected->planes[0].bytes.size(); i += 2) {
@@ -746,7 +757,7 @@ int main() {
   if (const auto result = check_hdr_geometry()) return result;
   const auto source = rgba();
   const std::array formats{awj::OutputFormat::avif, awj::OutputFormat::png, awj::OutputFormat::webp,
-      awj::OutputFormat::jxl, awj::OutputFormat::jpgli};
+      awj::OutputFormat::jxl, awj::OutputFormat::jpg};
   awj::HeifImageDecoder heif;
   for (const char* name : {"rainbow-451x461.heic", "clap_cropped.heic", "with-alpha-512x512.heic"}) {
     const auto path = std::filesystem::path{AWJ_HEIF_TEST_DATA} / name;
@@ -761,8 +772,8 @@ int main() {
       if (!writer || !verifier) continue;
       awj::NativeEncodeSettings settings{.output_format = output, .quality = 70, .speed = 10, .bit_depth = 8,
           .source_has_alpha_channel = native->image.alpha_mode != awj::AlphaMode::none,
-          .encoder_supports_alpha = output != awj::OutputFormat::jpgli,
-          .applied_alpha = native->image.alpha_mode != awj::AlphaMode::none && output != awj::OutputFormat::jpgli ? "kept" : "discarded"};
+          .encoder_supports_alpha = output != awj::OutputFormat::jpg,
+          .applied_alpha = native->image.alpha_mode != awj::AlphaMode::none && output != awj::OutputFormat::jpg ? "kept" : "discarded"};
       auto file = writer->encode(native->image, settings);
       if (!file) return fail(file.error().c_str());
       auto decoded = verifier->decode_memory(file->encoded.bytes, "native HEIF conversion");
@@ -775,19 +786,19 @@ int main() {
     auto writer = encoder(input); auto reader = decoder(input);
     if (!writer || !reader) continue;
     const awj::NativeEncodeSettings settings{.output_format = input, .quality = 70, .speed = 10,
-        .bit_depth = 8, .source_has_alpha_channel = true, .encoder_supports_alpha = input != awj::OutputFormat::jpgli,
-        .applied_alpha = input == awj::OutputFormat::jpgli ? "discarded" : "kept"};
+        .bit_depth = 8, .source_has_alpha_channel = true, .encoder_supports_alpha = input != awj::OutputFormat::jpg,
+        .applied_alpha = input == awj::OutputFormat::jpg ? "discarded" : "kept"};
     auto file = writer->encode(source, settings);
     if (!file) return fail(file.error().c_str());
     auto native = reader->decode_memory(file->encoded.bytes, "native pixel fixture", awj::DecodeOptions{.native_pixels = true});
     if (!native) return fail(native.error().c_str());
-    if ((input == awj::OutputFormat::avif || input == awj::OutputFormat::webp || input == awj::OutputFormat::jpgli) &&
+    if ((input == awj::OutputFormat::avif || input == awj::OutputFormat::webp || input == awj::OutputFormat::jpg) &&
         !awj::is_yuv_format(native->image.pixel_format)) return fail("Decoder discarded native YUV planes.");
     for (auto output : formats) {
       auto destination = encoder(output); auto verifier = decoder(output);
       if (!destination || !verifier) continue;
       auto request = settings; request.output_format = output;
-      request.encoder_supports_alpha = output != awj::OutputFormat::jpgli;
+      request.encoder_supports_alpha = output != awj::OutputFormat::jpg;
       request.applied_alpha = request.encoder_supports_alpha && native->image.alpha_mode != awj::AlphaMode::none ? "kept" : "discarded";
       auto converted = destination->encode(native->image, request);
       if (!converted) return fail(converted.error().c_str());

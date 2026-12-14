@@ -130,7 +130,8 @@ std::string fallback_error(std::string_view primary_context,
                            const std::string& primary_error,
                            std::string_view fallback_context,
                            const std::string& fallback_error) {
-  return awj::compat::format("{}: {}；{}失败: {}",
+  return awj::message_format("{}: {}；{}失败: {}",
+        "{}: {}. {} failed: {}",
                      primary_context,
                      primary_error,
                      fallback_context,
@@ -138,8 +139,7 @@ std::string fallback_error(std::string_view primary_context,
 }
 
 bool is_unsupported_multi_image_error(std::string_view error) noexcept {
-  return error.starts_with("暂不支持动画 ") || error.starts_with("暂不支持多图 ") ||
-         error.starts_with("暂不支持多帧 ") || error.starts_with("暂不支持多页 ");
+  return error.starts_with("[MULTI_IMAGE] ");
 }
 
 bool selected_jpegli_decoder(const DecoderSelection& selection) noexcept {
@@ -148,7 +148,8 @@ bool selected_jpegli_decoder(const DecoderSelection& selection) noexcept {
 
 std::string with_jpeg_turbo_fallback_error(std::string primary_error,
                                            const std::string& fallback_error) {
-  return awj::compat::format("{}；libjpeg-turbo 回退失败: {}",
+  return awj::message_format("{}；libjpeg-turbo 回退失败: {}",
+        "{}. libjpeg-turbo fallback failed: {}",
                      std::move(primary_error),
                      fallback_error);
 }
@@ -190,15 +191,16 @@ awj::compat::expected<DecoderSelection, std::string> select_decoder_for_path(
     }
 
     const auto extension = path.extension();
-    const auto extension_label = extension.empty() ? std::string{"<无扩展名>"}
+    const auto extension_label = extension.empty() ? std::string{awj::message("<无扩展名>", "<no extension>")}
                                                   : display_path_for_user(extension);
-    return awj::compat::unexpected{awj::compat::format("native backend 暂不支持输入格式: {}", extension_label)};
+    return awj::compat::unexpected{awj::message_format("native backend 暂不支持输入格式: {}",
+        "Unsupported input format: {}", extension_label)};
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"选择输入解码器时内存不足。"};
+    return awj::compat::unexpected{awj::message("选择输入解码器时内存不足。", "Insufficient memory to select a decoder.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"选择输入解码器时数据超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("选择输入解码器时数据超过运行时限制。", "Input exceeds decoder selection limits.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"选择输入解码器时文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("选择输入解码器时文件系统访问失败。", "Filesystem error selecting a decoder.")};
   }
 }
 
@@ -283,7 +285,7 @@ awj::compat::expected<ImageDecodeResult, std::string> decode_image_for_path(
     auto fallback_decoded = fallback.decoder->decode(path);
     if (!fallback_decoded) {
       return awj::compat::unexpected{decoder_registry_detail::fallback_error(
-          "原生解码失败", primary_error, "WIC 兜底", fallback_decoded.error())};
+          awj::message("原生解码失败", "Image decoding failed"), primary_error, awj::message("WIC 兜底", "WIC fallback"), fallback_decoded.error())};
     }
     fallback_decoded->used_fallback = true;
     if (options.diagnostics) {
@@ -293,11 +295,11 @@ awj::compat::expected<ImageDecodeResult, std::string> decode_image_for_path(
     }
     return fallback_decoded;
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"解码输入图片时内存不足。"};
+    return awj::compat::unexpected{awj::message("解码输入图片时内存不足。", "Insufficient memory to decode input.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"解码输入图片时数据超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("解码输入图片时数据超过运行时限制。", "Input exceeds decoding limits.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"解码输入图片时文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("解码输入图片时文件系统访问失败。", "Filesystem error decoding input.")};
   }
 }
 
@@ -305,17 +307,17 @@ awj::compat::expected<ImageDimensions, std::string> probe_image_dimensions_for_p
     const fs::path& path,
     DecoderRegistryOptions options) {
   try {
-    if (options.stop_token.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (options.stop_token.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     std::error_code size_error;
     const auto input_bytes = fs::file_size(path, size_error);
-    if (size_error) return awj::compat::unexpected{awj::compat::format(
-        "读取待探测输入文件大小失败: {}；系统错误：{}。", display_path_for_user(path), size_error.message())};
+    if (size_error) return awj::compat::unexpected{awj::message_format("读取待探测输入文件大小失败: {}；系统错误：{}。",
+        "Cannot read file size for {}. {}", display_path_for_user(path), size_error.message())};
     if (auto within_limit = check_scanned_input_file_size(path, input_bytes); !within_limit)
       return awj::compat::unexpected{within_limit.error()};
     const auto probe_bytes = dimension_probe_working_set_bytes(path, input_bytes);
     if (options.probe_memory_reservation_bytes && probe_bytes > options.probe_memory_reservation_bytes)
-      return awj::compat::unexpected{awj::compat::format(
-          "尺寸探测工作集 {} 超过预检预约 {}，未读取完整输入。",
+      return awj::compat::unexpected{awj::message_format("[PROBE_MEMORY] 尺寸探测工作集 {} 超过预检预约 {}，未读取完整输入。",
+        "[PROBE_MEMORY] Probe working set {} exceeds reservation {}.",
           format_size(probe_bytes), format_size(options.probe_memory_reservation_bytes))};
     const auto file_read_limit = !options.probe_memory_reservation_bytes ? UINT64_MAX
         : options.probe_memory_reservation_bytes > dimension_probe_fixed_bytes
@@ -323,7 +325,7 @@ awj::compat::expected<ImageDimensions, std::string> probe_image_dimensions_for_p
     const decoder_common::ScopedProbeFileReadLimit read_scope{file_read_limit};
     auto enhanced = probe_jpeg_gain_map_dimensions(path, options.stop_token);
     if (!enhanced) return awj::compat::unexpected{enhanced.error()};
-    if (options.stop_token.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (options.stop_token.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     if (*enhanced) return **enhanced;
     auto selected = select_decoder_for_path(path, options);
     if (!selected) {
@@ -336,7 +338,7 @@ awj::compat::expected<ImageDimensions, std::string> probe_image_dimensions_for_p
     if (dimensions) {
       return dimensions;
     }
-    if (dimensions.error().starts_with("尺寸探测工作集 ") || dimensions.error().starts_with("PNG ICC "))
+    if (dimensions.error().starts_with("[PROBE_MEMORY] ") || dimensions.error().starts_with("PNG ICC "))
       return awj::compat::unexpected{dimensions.error()};
 
     if (!options.allow_wic_fallback || selected->fallback) {
@@ -373,15 +375,15 @@ awj::compat::expected<ImageDimensions, std::string> probe_image_dimensions_for_p
     auto fallback_dimensions = fallback.decoder->probe_dimensions(path);
     if (!fallback_dimensions) {
       return awj::compat::unexpected{decoder_registry_detail::fallback_error(
-          "原生尺寸探测失败", primary_error, "WIC 兜底", fallback_dimensions.error())};
+          awj::message("原生尺寸探测失败", "Image probe failed"), primary_error, awj::message("WIC 兜底", "WIC fallback"), fallback_dimensions.error())};
     }
     return fallback_dimensions;
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"探测输入图片尺寸时内存不足。"};
+    return awj::compat::unexpected{awj::message("探测输入图片尺寸时内存不足。", "Insufficient memory to probe image.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"探测输入图片尺寸时数据超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("探测输入图片尺寸时数据超过运行时限制。", "Image exceeds probing limits.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"探测输入图片尺寸时文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("探测输入图片尺寸时文件系统访问失败。", "Filesystem error probing image.")};
   }
 }
 

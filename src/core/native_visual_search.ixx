@@ -133,11 +133,11 @@ make_visual_quality_byte_buffer(std::size_t byte_count,
 }
 
 bool output_format_uses_rgb8_cache(OutputFormat format) noexcept {
-  return format == OutputFormat::jxl || format == OutputFormat::jpgli;
+  return format == OutputFormat::jxl || format == OutputFormat::jpg;
 }
 
 std::string_view rgb8_cache_context(OutputFormat format) noexcept {
-  return format == OutputFormat::jpgli ? "JPG visual_quality RGB"
+  return format == OutputFormat::jpg ? "JPG visual_quality RGB"
                                        : "JXL visual_quality RGB";
 }
 
@@ -584,7 +584,7 @@ encode_with_native_visual_quality_search(const ImageBuffer& reference_image,
     }
     if (candidate_settings.output_format == OutputFormat::jxl) {
       candidate_settings.jxl_rgb8_input = *rgb8_input;
-    } else if (candidate_settings.output_format == OutputFormat::jpgli) {
+    } else if (candidate_settings.output_format == OutputFormat::jpg) {
       candidate_settings.jpegli_rgb8_input = *rgb8_input;
     }
     auto candidate = evaluate_visual_quality_candidate(

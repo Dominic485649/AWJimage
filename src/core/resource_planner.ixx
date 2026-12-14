@@ -128,7 +128,7 @@ std::uint64_t effective_memory_limit(const AppConfig& cfg,
   if (!cfg.unlock_memory_limit && limit == 0) {
     return awj::compat::unexpected{
         "无法确定非零的 auto 工作集内存预算（系统内存信息不可用或过小）；"
-        "请重试或通过 --memory-limit 显式指定预算。"};
+        "请重试或通过 --memory 显式指定预算。"};
   }
   return limit;
 }

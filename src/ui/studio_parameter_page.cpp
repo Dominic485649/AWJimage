@@ -23,7 +23,7 @@ awj::OutputFormat output_format_from_index(int index) {
     case 2:
       return awj::OutputFormat::jxl;
     case 3:
-      return awj::OutputFormat::jpgli;
+      return awj::OutputFormat::jpg;
     case 4:
       return awj::OutputFormat::png;
     case 0:
@@ -56,25 +56,25 @@ awj::ChromaMode chroma_from_index(int index) {
   }
 }
 
-awj::AvifColorRepresentation avif_color_representation_from_index(
+awj::ColorRepresentation color_representation_from_index(
     int index) noexcept {
   switch (index) {
     case 1:
-      return awj::AvifColorRepresentation::source;
+      return awj::ColorRepresentation::source;
     case 2:
-      return awj::AvifColorRepresentation::rgb_identity;
+      return awj::ColorRepresentation::rgb_identity;
     case 0:
     default:
-      return awj::AvifColorRepresentation::yuv;
+      return awj::ColorRepresentation::yuv;
   }
 }
 
 int normalized_parameter_chroma_index(
     int format_index, int chroma_index,
-    int avif_color_representation_index) noexcept {
+    int color_representation_index) noexcept {
   return awj::normalize_chroma_selection_index(
       output_format_from_index(format_index), chroma_index,
-      avif_color_representation_from_index(avif_color_representation_index));
+      color_representation_from_index(color_representation_index));
 }
 
 // The parameter-page order differs from OutputFormat's enum order.
@@ -86,7 +86,7 @@ int parameter_index_from_output_format(awj::OutputFormat format) noexcept {
       return 1;
     case awj::OutputFormat::jxl:
       return 2;
-    case awj::OutputFormat::jpgli:
+    case awj::OutputFormat::jpg:
       return 3;
     case awj::OutputFormat::png:
     default:
@@ -140,8 +140,12 @@ std::expected<awj::AppConfig, std::string> config_from_menu_params(
   if (!memory) return std::unexpected{memory.error()};
   cfg.memory_limit_bytes = *memory;
 
-  if (format == awj::OutputFormat::avif || format == awj::OutputFormat::webp ||
-      format == awj::OutputFormat::jpgli || format == awj::OutputFormat::png) {
+  if (awj::supports_color_selection(format)) {
+    cfg.color_representation = awj::color_from_index(format, params.color_representation_index);
+    cfg.gain_map = static_cast<awj::GainMapMode>(std::clamp(params.gainmap_index, 0, 6));
+  }
+  if (format == awj::OutputFormat::avif || format == awj::OutputFormat::jxl ||
+      format == awj::OutputFormat::png) {
     const auto bit_depth = parse_bit_depth_field(params.bit_depth_text);
     if (!bit_depth) return std::unexpected{bit_depth.error()};
     cfg.bit_depth = *bit_depth;
@@ -154,19 +158,16 @@ std::expected<awj::AppConfig, std::string> config_from_menu_params(
   }
   if (format == awj::OutputFormat::avif) {
     cfg.avif_encoder = avif_encoder_from_index(params.avif_encoder_index);
-    cfg.avif_color_representation = avif_color_representation_from_index(
-        params.avif_color_representation_index);
     cfg.chroma_mode = chroma_from_index(awj::normalize_chroma_selection_index(
-        format, params.chroma_index, cfg.avif_color_representation));
+        format, params.chroma_index, cfg.color_representation));
     cfg.alpha_policy = alpha_policy_from_index(params.alpha_policy_index);
-  } else if (format == awj::OutputFormat::jpgli) {
+  } else if (format == awj::OutputFormat::jpg) {
     cfg.chroma_mode = chroma_from_index(awj::normalize_chroma_selection_index(
-        format, params.chroma_index, cfg.avif_color_representation));
+        format, params.chroma_index, cfg.color_representation));
     cfg.jpegli_progressive_level = std::clamp(params.jpegli_progressive_index, 0, 2);
     cfg.jpegli_optimize_huffman = cfg.jpegli_progressive_level > 0
                                       ? true
                                       : params.jpegli_optimize_huffman;
-    cfg.jpegli_xyb = params.jpegli_xyb;
   }
   cfg.jxl_jpeg_lossless = params.jxl_jpeg_lossless;
   const auto size_limit = image_size_limit_from_fields(
@@ -203,12 +204,12 @@ MenuFormatParams default_menu_params_for_index(int index) {
       format == awj::OutputFormat::jxl) {
     params.speed_text = text_from_int(awj::default_speed_for(format));
   }
-  if (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpgli) {
+  if (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpg) {
     params.bit_depth_text = text_from_int(awj::encoding_defaults::default_webp_bit_depth);
   }
   params.jpegli_progressive_index = awj::encoding_defaults::default_jpegli_progressive_level;
   params.jpegli_optimize_huffman = awj::encoding_defaults::default_jpegli_optimize_huffman;
-  params.jpegli_xyb = awj::encoding_defaults::default_jpegli_xyb;
+  params.gainmap_index = 1;
   params.jxl_jpeg_lossless = true;
   params.allow_wic_fallback = awj::encoding_defaults::default_allow_wic_fallback;
   params.alpha_policy_index = 1;
@@ -223,7 +224,7 @@ ParameterFormatParams default_parameter_params_for_index(int index) {
       format == awj::OutputFormat::jxl) {
     params.speed_text = text_from_int(awj::default_speed_for(format));
   }
-  if (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpgli) {
+  if (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpg) {
     params.bit_depth_text =
         text_from_int(awj::encoding_defaults::default_webp_bit_depth);
   }
@@ -231,7 +232,7 @@ ParameterFormatParams default_parameter_params_for_index(int index) {
       awj::encoding_defaults::default_jpegli_progressive_level;
   params.jpegli_optimize_huffman =
       awj::encoding_defaults::default_jpegli_optimize_huffman;
-  params.jpegli_xyb = awj::encoding_defaults::default_jpegli_xyb;
+  params.gainmap_index = 1;
   params.jxl_jpeg_lossless = true;
   return params;
 }
@@ -243,13 +244,13 @@ ParameterFormatParams capture_parameter_params_from_ui(const AwjStudio& app) {
       .bit_depth_text = shared_to_string(app.get_bit_depth_text()),
       .speed_text = shared_to_string(app.get_speed_text()),
       .avif_encoder_index = app.get_avif_encoder_index(),
-      .avif_color_representation_index =
-          app.get_avif_color_representation_index(),
+      .color_representation_index =
+          app.get_color_representation_index(),
       .chroma_index = app.get_chroma_index(),
       .alpha_policy_index = app.get_alpha_policy_index(),
       .jpegli_progressive_index = app.get_jpegli_progressive_index(),
       .jpegli_optimize_huffman = app.get_jpegli_optimize_huffman(),
-      .jpegli_xyb = app.get_jpegli_xyb(),
+      .gainmap_index = app.get_gainmap_index(),
       .jxl_jpeg_lossless = app.get_jxl_jpeg_lossless(),
       .threads_text = shared_to_string(app.get_threads_text()),
       .memory_limit_text = shared_to_string(app.get_memory_limit_text()),
@@ -277,14 +278,14 @@ void apply_parameter_params_to_ui(AwjStudio& app,
   app.set_speed_text(to_shared(params.speed_text));
   refresh_avif_encoder_options(app);
   app.set_avif_encoder_index(params.avif_encoder_index);
-  app.set_avif_color_representation_index(
-      params.avif_color_representation_index);
+  app.set_color_representation_index(
+      params.color_representation_index);
   app.set_chroma_index(normalized_parameter_chroma_index(
-      format_index, params.chroma_index, params.avif_color_representation_index));
+      format_index, params.chroma_index, params.color_representation_index));
   app.set_alpha_policy_index(params.alpha_policy_index);
   app.set_jpegli_progressive_index(params.jpegli_progressive_index);
   app.set_jpegli_optimize_huffman(params.jpegli_progressive_index > 0 || params.jpegli_optimize_huffman);
-  app.set_jpegli_xyb(params.jpegli_xyb);
+  app.set_gainmap_index(params.gainmap_index);
   app.set_jxl_jpeg_lossless(params.jxl_jpeg_lossless);
   app.set_threads_text(to_shared(params.threads_text));
   app.set_memory_limit_text(to_shared(params.memory_limit_text));
@@ -301,7 +302,7 @@ void apply_parameter_params_to_ui(AwjStudio& app,
   app.set_quality_follows_format(
       params.quality_text == text_from_int(awj::default_quality_for(format)));
   app.set_bit_depth_follows_format(
-      (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpgli)
+      (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpg)
           ? params.bit_depth_text == text_from_int(
                                       awj::encoding_defaults::default_webp_bit_depth)
           : params.bit_depth_text.empty());
@@ -322,7 +323,7 @@ void store_current_parameter_params(AwjStudio& app, UiState& state) {
   const auto index = parameter_editor_format_index(state.last_format_index);
   auto params = capture_parameter_params_from_ui(app);
   params.chroma_index = normalized_parameter_chroma_index(
-      index, params.chroma_index, params.avif_color_representation_index);
+      index, params.chroma_index, params.color_representation_index);
   const auto format = output_format_from_index(index);
   if (format == awj::OutputFormat::png) {
     params.visual_quality_text.clear();

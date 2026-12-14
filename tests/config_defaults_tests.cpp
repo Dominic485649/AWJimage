@@ -68,13 +68,13 @@ int main() {
                          awj::ChromaMode::yuv400}) {
     const int index = static_cast<int>(mode);
     if (!awj::supports_chroma_mode(awj::OutputFormat::avif, mode) ||
-        !awj::supports_chroma_mode(awj::OutputFormat::avif, mode, awj::AvifColorRepresentation::source) ||
+        !awj::supports_chroma_mode(awj::OutputFormat::avif, mode, awj::ColorRepresentation::source) ||
         awj::normalize_chroma_selection_index(awj::OutputFormat::avif, index) != index ||
-        awj::supports_chroma_mode(awj::OutputFormat::jpgli, mode) != (index < 4) ||
-        awj::normalize_chroma_selection_index(awj::OutputFormat::jpgli, index) != (index < 4 ? index : 0) ||
-        awj::supports_chroma_mode(awj::OutputFormat::avif, mode, awj::AvifColorRepresentation::rgb_identity) != (index < 2) ||
+        awj::supports_chroma_mode(awj::OutputFormat::jpg, mode) != (index < 4) ||
+        awj::normalize_chroma_selection_index(awj::OutputFormat::jpg, index) != (index < 4 ? index : 0) ||
+        awj::supports_chroma_mode(awj::OutputFormat::avif, mode, awj::ColorRepresentation::rgb_identity) != (index < 2) ||
         awj::normalize_chroma_selection_index(awj::OutputFormat::avif, index,
-            awj::AvifColorRepresentation::rgb_identity) != (index < 2 ? index : 0))
+            awj::ColorRepresentation::rgb_identity) != (index < 2 ? index : 0))
       return fail("Chroma capability or stable UI-index normalization changed.");
     for (const auto format : {awj::OutputFormat::png, awj::OutputFormat::webp, awj::OutputFormat::jxl}) {
       if (awj::supports_chroma_selection(format) ||
@@ -83,7 +83,7 @@ int main() {
         return fail("Unsupported formats exposed manual chroma selection.");
     }
   }
-  if (awj::normalize_chroma_selection_index(awj::OutputFormat::jpgli, -1) != 0 ||
+  if (awj::normalize_chroma_selection_index(awj::OutputFormat::jpg, -1) != 0 ||
       awj::normalize_chroma_selection_index(awj::OutputFormat::avif, 5) != 0 ||
       awj::supports_chroma_mode(awj::OutputFormat::avif, static_cast<awj::ChromaMode>(5)))
     return fail("Out-of-range chroma cache index was not rejected or normalized.");
@@ -92,11 +92,11 @@ int main() {
   if (defaults.delete_source || defaults.write_log || defaults.write_summary ||
       defaults.collision_mode != awj::CollisionMode::suffix_number)
     return fail("Queue defaults must preserve sources, disable logs and number collisions.");
-  for (const auto* enable : {L"--log", L"--summary"}) {
+  for (const auto* enable : {L"--log"}) {
     const auto on = awj::parse_arguments({enable});
     if (!on || !on->config.write_log || !on->config.write_summary)
       return fail("Either log spelling must enable both outputs.");
-    for (const auto* disable : {L"--no-log", L"--no-summary"}) {
+    for (const auto* disable : {L"--no-log"}) {
       const auto off_last = awj::parse_arguments({enable, disable});
       const auto on_last = awj::parse_arguments({disable, enable});
       if (!off_last || off_last->config.write_log || off_last->config.write_summary ||
@@ -109,7 +109,7 @@ int main() {
     legacy.write_log = log;
     legacy.write_summary = summary;
     const auto normalized = awj::parse_arguments_with_preset_base({}, legacy);
-    const auto disabled = awj::parse_arguments_with_preset_base({L"--no-summary"}, legacy);
+    const auto disabled = awj::parse_arguments_with_preset_base({L"--no-log"}, legacy);
     if (!normalized || normalized->config.write_log != (log || summary) ||
         normalized->config.write_summary != (log || summary) ||
         !disabled || disabled->config.write_log || disabled->config.write_summary)
@@ -122,8 +122,8 @@ int main() {
       !recycle_off || recycle_off->config.delete_source ||
       !recycle_last || !recycle_last->config.delete_source)
     return fail("Source recycling CLI flags did not use explicit opt-in/last-wins semantics.");
-  const auto explicit_overwrite = awj::parse_arguments({L"--overwrite"});
-  const auto explicit_skip = awj::parse_arguments({L"--skip-existing"});
+  const auto explicit_overwrite = awj::parse_arguments({L"--collision", L"overwrite"});
+  const auto explicit_skip = awj::parse_arguments({L"--collision", L"skip"});
   if (!explicit_overwrite || explicit_overwrite->config.collision_mode != awj::CollisionMode::overwrite ||
       !explicit_skip || explicit_skip->config.collision_mode != awj::CollisionMode::skip)
     return fail("Explicit legacy collision modes changed.");
@@ -158,33 +158,33 @@ int main() {
   if (awj::parse_arguments({L"--cpu-affinity", std::to_wstring(awj::cpu_affinity_capacity())}) ||
       awj::parse_arguments({L"--cpu-affinity", L"0", L"--cpu-affinity", L"1"}) ||
       awj::parse_arguments({L"--cpu-affinity"})) return fail("Affinity bound/duplicate/missing value accepted.");
-  if (defaults.jpeg_hdr != awj::JpegHdrMode::automatic ||
+  if (defaults.gain_map != awj::GainMapMode::auto16 ||
       defaults.avif_animation_tune != awj::AvifAnimationTune::automatic ||
       defaults.avif_animation_keyframe != 0) return fail("HDR/animation defaults changed.");
-  auto animation = awj::parse_arguments({L"--avif-animation-tune", L"ssim", L"--avif-animation-keyframe", L"48", L"--jpeg-hdr", L"sdr"});
+  auto animation = awj::parse_arguments({L"--animation-tune", L"ssim", L"--keyframe", L"48", L"--gainmap", L"off"});
   if (!animation || animation->config.avif_animation_tune != awj::AvifAnimationTune::ssim ||
-      animation->config.avif_animation_keyframe != 48 || animation->config.jpeg_hdr != awj::JpegHdrMode::sdr)
+      animation->config.avif_animation_keyframe != 48 || animation->config.gain_map != awj::GainMapMode::off)
     return fail("HDR/animation CLI roundtrip failed.");
   for (const auto* chroma : {L"400", L"4:0:0"}) {
     auto gray = awj::parse_arguments({L"--format", L"avif", L"--chroma", chroma});
     auto source_follow = awj::parse_arguments({L"--format", L"avif", L"--chroma", chroma,
-        L"--avif-color-representation", L"source"});
+        L"--color", L"source"});
     if (!gray || gray->config.chroma_mode != awj::ChromaMode::yuv400 ||
         !awj::validate_execution_config(gray->config) || !source_follow ||
         source_follow->config.chroma_mode != awj::ChromaMode::yuv400 ||
         !awj::validate_execution_config(source_follow->config))
       return fail("Forced monochrome/default or source-follow AVIF CLI rejected.");
   }
-  for (const auto args : {std::vector<std::wstring>{L"--format", L"jpgli", L"--chroma", L"400"},
-      std::vector<std::wstring>{L"--format", L"jpgli", L"--chroma", L"4:0:0"},
-      std::vector<std::wstring>{L"--chroma", L"400", L"--avif-color-representation", L"rgb"}}) {
+  for (const auto args : {std::vector<std::wstring>{L"--format", L"jpg", L"--chroma", L"400"},
+      std::vector<std::wstring>{L"--format", L"jpg", L"--chroma", L"4:0:0"},
+      std::vector<std::wstring>{L"--chroma", L"400", L"--color", L"rgb"}}) {
     auto gray = awj::parse_arguments(args);
     if (gray && awj::validate_execution_config(gray->config)) return fail("Unsupported monochrome combination accepted.");
   }
-  for (const auto args : {std::vector<std::wstring>{L"--avif-animation-tune", L"iq"},
-      std::vector<std::wstring>{L"--avif-animation-keyframe", L"-1"},
-      std::vector<std::wstring>{L"--avif-animation-keyframe", L"2147483648"},
-      std::vector<std::wstring>{L"--jpeg-hdr", L"invalid"}})
+  for (const auto args : {std::vector<std::wstring>{L"--animation-tune", L"iq"},
+      std::vector<std::wstring>{L"--keyframe", L"-1"},
+      std::vector<std::wstring>{L"--keyframe", L"2147483648"},
+      std::vector<std::wstring>{L"--gainmap", L"invalid"}})
     if (awj::parse_arguments(args)) return fail("Invalid HDR/animation CLI accepted.");
   if (defaults.input_path.generic_string() !=
       awj::encoding_defaults::default_input_path_text) {
@@ -198,8 +198,8 @@ int main() {
   if (defaults.quality != awj::encoding_defaults::default_avif_quality) {
     return fail("default AVIF quality mismatch.");
   }
-  if (defaults.avif_color_representation !=
-          awj::AvifColorRepresentation::yuv ||
+  if (awj::default_color(defaults.output_format) != awj::ColorRepresentation::yuv ||
+      awj::default_color(awj::OutputFormat::jxl) != awj::ColorRepresentation::xyb ||
       defaults.append_png_suffix) {
     return fail("default AVIF color representation or filename suffix mismatch.");
   }
@@ -227,9 +227,9 @@ int main() {
   if (defaults.unlock_memory_limit || defaults.unlock_max_input_file_bytes)
     return fail("Session memory/input unlocks must default to false.");
   for (const auto& args : {
-      std::vector<std::wstring>{L"--memory-limit", L"3GiB", L"--unlock-memory-limit"},
-      std::vector<std::wstring>{L"--unlock-memory-limit", L"--memory-limit", L"3GiB"},
-      std::vector<std::wstring>{L"--shell-convert", L"--memory-limit", L"3GiB", L"--unlock-memory-limit"}}) {
+      std::vector<std::wstring>{L"--memory", L"3GiB", L"--unlock-memory-limit"},
+      std::vector<std::wstring>{L"--unlock-memory-limit", L"--memory", L"3GiB"},
+      std::vector<std::wstring>{L"--shell-convert", L"--memory", L"3GiB", L"--unlock-memory-limit"}}) {
     const auto unlocked = awj::parse_arguments(args);
     if (!unlocked || !unlocked->config.unlock_memory_limit ||
         unlocked->config.unlock_max_input_file_bytes ||
@@ -239,20 +239,20 @@ int main() {
     if (!policy || !policy->unrestricted_memory || !policy->unrestricted_input || policy->input_limit() != UINT64_MAX)
       return fail("Full unlock did not override the legacy input flag.");
   }
-  const auto shell_relocked = awj::parse_arguments({L"--shell-convert", L"--memory-limit", L"3GiB",
+  const auto shell_relocked = awj::parse_arguments({L"--shell-convert", L"--memory", L"3GiB",
       L"--unlock-memory-limit", L"--no-unlock-memory-limit"});
   if (!shell_relocked || shell_relocked->config.unlock_memory_limit ||
       shell_relocked->config.memory_limit_bytes != 3ull * 1024 * 1024 * 1024)
     return fail("Shell conversion discarded the configured value when the session was relocked.");
-  const auto relocked = awj::parse_arguments({L"--memory-limit", L"0", L"--unlock-memory-limit",
+  const auto relocked = awj::parse_arguments({L"--memory", L"0", L"--unlock-memory-limit",
       L"--no-unlock-memory-limit", L"--unlock-max-input-file-bytes"});
   if (!relocked || relocked->config.unlock_memory_limit ||
       !relocked->config.unlock_max_input_file_bytes || relocked->config.memory_limit_bytes != 0)
     return fail("Explicit relock or legacy zero=auto/input-unlock independence changed.");
 
   for (const auto& args : {
-      std::vector<std::wstring>{L"--memory-limit", L"1b", L"--unlock-memory-limit", L"--no-unlock-max-input-file-bytes"},
-      std::vector<std::wstring>{L"--no-unlock-max-input-file-bytes", L"--unlock-memory-limit", L"--memory-limit", L"1b"}}) {
+      std::vector<std::wstring>{L"--memory", L"1b", L"--unlock-memory-limit", L"--no-unlock-max-input-file-bytes"},
+      std::vector<std::wstring>{L"--no-unlock-max-input-file-bytes", L"--unlock-memory-limit", L"--memory", L"1b"}}) {
     auto parsed = awj::parse_arguments(args);
     if (!parsed || parsed->config.memory_limit_bytes != 1 || !awj::freeze_operation_memory_policy(parsed->config) ||
         !parsed->config.runtime_memory_policy->unrestricted_memory ||
@@ -264,8 +264,8 @@ int main() {
     if (!policy || policy->unrestricted_memory || policy->unrestricted_input)
       return fail("Relocking reused a stale unlimited operation snapshot.");
   }
-  if (awj::parse_arguments({L"--memory-limit", L"1b"}) ||
-      awj::parse_arguments({L"--unlock-max-input-file-bytes", L"--memory-limit", L"1b"}))
+  if (awj::parse_arguments({L"--memory", L"1b"}) ||
+      awj::parse_arguments({L"--unlock-max-input-file-bytes", L"--memory", L"1b"}))
     return fail("Legacy input opt-out disabled manual working-set validation.");
   const auto snapshot = awj::parse_arguments({L"--studio-input-limit-bytes", L"18446744073709551615"});
   if (!snapshot || !awj::operation_memory_policy(snapshot->config) ||
@@ -294,7 +294,7 @@ int main() {
           awj::encoding_defaults::default_webp_quality ||
       awj::default_quality_for(awj::OutputFormat::jxl) !=
           awj::encoding_defaults::default_jxl_quality ||
-      awj::default_quality_for(awj::OutputFormat::jpgli) !=
+      awj::default_quality_for(awj::OutputFormat::jpg) !=
           awj::encoding_defaults::default_jpegli_quality) {
     return fail("format quality defaults mismatch.");
   }
@@ -305,7 +305,7 @@ int main() {
           awj::encoding_defaults::default_avif_native_speed ||
       awj::default_speed_for(awj::OutputFormat::jxl) !=
           awj::encoding_defaults::default_jxl_native_speed ||
-      awj::default_speed_for(awj::OutputFormat::jpgli) !=
+      awj::default_speed_for(awj::OutputFormat::jpg) !=
           awj::encoding_defaults::default_jpegli_native_speed) {
     return fail("format speed defaults mismatch.");
   }
@@ -348,44 +348,42 @@ int main() {
     return fail("CLI JXL default quality mismatch.");
   }
 
-  parsed = awj::parse_arguments({L"--format", L"jpgli"});
-  if (!parsed || parsed->config.output_format != awj::OutputFormat::jpgli ||
+  parsed = awj::parse_arguments({L"--format", L"jpg"});
+  if (!parsed || parsed->config.output_format != awj::OutputFormat::jpg ||
       parsed->config.quality != awj::encoding_defaults::default_jpegli_quality) {
     return fail("CLI JPG format alias did not parse.");
   }
 
-  parsed = awj::parse_arguments({L"--format", L"jpegli"});
-  if (!parsed || parsed->config.output_format != awj::OutputFormat::jpgli) {
-    return fail("CLI Jpegli format alias did not parse.");
-  }
+  for (const auto format : {L"jpegli", L"jpgli", L"jpeg"})
+    if (awj::parse_arguments({L"--format", format})) return fail("Legacy JPG name accepted.");
 
   parsed = awj::parse_arguments(
-      {L"--format", L"jpgli", L"--chroma", L"422",
-       L"--jpegli-progressive-level", L"0", L"--jpegli-fixed-huffman",
-       L"--jpegli-xyb"});
-  if (!parsed || parsed->config.output_format != awj::OutputFormat::jpgli ||
+      {L"--format", L"jpg", L"--chroma", L"422",
+       L"--jpg-progressive", L"0", L"--no-huffman",
+       L"--color", L"xyb"});
+  if (!parsed || parsed->config.output_format != awj::OutputFormat::jpg ||
       parsed->config.chroma_mode != awj::ChromaMode::yuv422 ||
       parsed->config.jpegli_progressive_level != 0 ||
       parsed->config.jpegli_optimize_huffman ||
-      !parsed->config.jpegli_xyb) {
+      parsed->config.color_representation != awj::ColorRepresentation::xyb) {
     return fail("CLI JPG advanced options did not parse.");
   }
 
   parsed = awj::parse_arguments(
-      {L"--format", L"jpgli", L"--jpegli-progressive-level", L"2",
-       L"--jpegli-fixed-huffman"});
+      {L"--format", L"jpg", L"--jpg-progressive", L"2",
+       L"--no-huffman"});
   if (parsed ||
       parsed.error().find("渐进 JPEG 需要优化哈夫曼表") == std::string::npos) {
     return fail("CLI JPG invalid progressive/fixed huffman combination was not rejected.");
   }
 
   parsed = awj::parse_arguments({L"--format", L"jpg"});
-  if (!parsed || parsed->config.output_format != awj::OutputFormat::jpgli ||
+  if (!parsed || parsed->config.output_format != awj::OutputFormat::jpg ||
       parsed->config.quality != awj::encoding_defaults::default_jpegli_quality) {
     return fail("CLI JPG format did not parse with its default quality.");
   }
 
-  parsed = awj::parse_arguments({L"--format", L"jpgli", L"--alpha", L"force"});
+  parsed = awj::parse_arguments({L"--format", L"jpg", L"--alpha", L"force"});
   if (parsed ||
       parsed.error().find("JPG 不支持 alpha 输出") == std::string::npos) {
     return fail("CLI did not reject forced alpha for JPG.");
@@ -400,7 +398,7 @@ int main() {
     return fail("explicit CLI quality was overwritten by defaults.");
   }
 
-  parsed = awj::parse_arguments({L"--format", L"jpgli", L"--speed", L"6"});
+  parsed = awj::parse_arguments({L"--format", L"jpg", L"--speed", L"6"});
   if (parsed || parsed.error().find("JPG 不支持 --speed") == std::string::npos) {
     return fail("CLI should reject speed for JPG.");
   }
@@ -411,17 +409,17 @@ int main() {
 
   parsed = awj::parse_arguments({L"--format", L"jxl"});
   if (!parsed || parsed->config.bit_depth ||
-      awj::help_text().find("JXL 8/10/12/16，自动按所选呈现取10/12/16") == std::string::npos)
+      awj::help_text().find("JXL 8/10/12/14/16") == std::string::npos)
     return fail("JXL 自动位深被固定配置覆盖，或 CLI 帮助仍宣称固定 16-bit。");
-  for (int depth : {8, 10, 12, 16}) {
-    parsed = awj::parse_arguments({L"--format", L"jxl", L"--bit-depth", std::to_wstring(depth)});
+  for (int depth : {8, 10, 12, 14, 16}) {
+    parsed = awj::parse_arguments({L"--format", L"jxl", L"--depth", std::to_wstring(depth)});
     if (!parsed || parsed->config.bit_depth != depth) return fail("JXL explicit supported depth was not preserved.");
   }
-  parsed = awj::parse_arguments({L"--format", L"jxl", L"--bit-depth", L"9"});
+  parsed = awj::parse_arguments({L"--format", L"jxl", L"--depth", L"9"});
   if (parsed) return fail("JXL accepted an unsupported explicit bit depth.");
-  parsed = awj::parse_arguments({L"--format", L"png", L"--bit-depth", L"16"});
+  parsed = awj::parse_arguments({L"--format", L"png", L"--depth", L"16"});
   if (!parsed || parsed->config.bit_depth != 16) return fail("PNG explicit16 was lost to automatic SDR8 policy.");
-  parsed = awj::parse_arguments({L"--format", L"png", L"--bit-depth", L"10"});
+  parsed = awj::parse_arguments({L"--format", L"png", L"--depth", L"10"});
   if (parsed) return fail("PNG accepted unsupported10-bit storage.");
 
   parsed = awj::parse_arguments({L"--shell-convert", L"--format", L"png",
@@ -527,29 +525,29 @@ int main() {
   }
   if (awj::validate_image_size_limit({.mode = awj::ImageSizeLimitMode::fixed}))
     return fail("固定模式接受了全部留空。");
-  parsed = awj::parse_arguments({L"--image-size-limit", L"fixed", L"--scale-percent", L"200.5"});
+  parsed = awj::parse_arguments({L"--resize", L"fixed", L"--scale", L"200.5"});
   if (!parsed || parsed->config.image_size_limit.mode != awj::ImageSizeLimitMode::fixed ||
       parsed->config.image_size_limit.scale_percent != 200.5)
     return fail("CLI 固定模式只填比例没有保留。");
-  if (awj::parse_arguments({L"--image-size-limit", L"fixed", L"--width", L"512", L"--scale-percent", L"100"}))
+  if (awj::parse_arguments({L"--resize", L"fixed", L"--width", L"512", L"--scale", L"100"}))
     return fail("CLI 固定画布没有拒绝尺寸与比例混填。");
-  if (awj::parse_arguments({L"--image-size-limit", L"upscale", L"--width", L"512", L"--max-width", L"1024"}))
+  if (awj::parse_arguments({L"--resize", L"upscale", L"--width", L"512", L"--width", L"1024"}))
     return fail("CLI 矛盾重复尺寸没有拒绝。");
-  parsed = awj::parse_arguments({L"--image-size-limit", L"downscale", L"--scale-percent", L"200.5"});
+  parsed = awj::parse_arguments({L"--resize", L"downscale", L"--scale", L"200.5"});
   if (!parsed || parsed->config.image_size_limit.scale_percent != 200.5)
     return fail("CLI 没有接受大于 100 的小数比例。");
-  parsed = awj::parse_arguments({L"--image-size-limit", L"manual", L"--scale-percent", L"80"});
+  parsed = awj::parse_arguments({L"--resize", L"manual", L"--scale", L"80"});
   if (!parsed || parsed->config.image_size_limit.scale_percent.value_or(0) != 80) {
     return fail("CLI scale percent did not parse.");
   }
   for (const auto* invalid_scale : {L"0", L"-1", L"inf", L"nan", L"abc"}) {
-    parsed = awj::parse_arguments({L"--scale-percent", invalid_scale});
+    parsed = awj::parse_arguments({L"--scale", invalid_scale});
     if (parsed) return fail("invalid CLI scale percent was accepted.");
   }
 
-  parsed = awj::parse_arguments({L"--image-size-limit", L"manual", L"--max-width", L"1600",
-                                 L"--max-height", L"1200", L"--max-long-edge", L"2000",
-                                 L"--max-short-edge", L"900", L"--scale-percent", L"80"});
+  parsed = awj::parse_arguments({L"--resize", L"manual", L"--width", L"1600",
+                                 L"--height", L"1200", L"--long-edge", L"2000",
+                                 L"--short-edge", L"900", L"--scale", L"80"});
   if (!parsed || parsed->config.image_size_limit.mode != awj::ImageSizeLimitMode::manual ||
       parsed->config.image_size_limit.max_width.value_or(0) != 1600 ||
       parsed->config.image_size_limit.max_height.value_or(0) != 1200 ||
@@ -559,9 +557,9 @@ int main() {
     return fail("CLI image size limit did not parse.");
   }
 
-  parsed = awj::parse_arguments({L"--suffix-number"});
+  parsed = awj::parse_arguments({L"--collision", L"number"});
   if (!parsed || parsed->config.collision_mode != awj::CollisionMode::suffix_number) {
-    return fail("CLI --suffix-number did not parse.");
+    return fail("CLI --collision number did not parse.");
   }
 
   parsed = awj::parse_arguments({L"C:\\img\\a.webp"});
@@ -589,7 +587,7 @@ int main() {
   "name": "测试预设",
   "description": "only WebP overrides the hard-coded defaults",
   "formats": {
-    "avif": { "avif_color_representation": "rgb" },
+    "avif": { "color_representation": "rgb" },
     "webp": { "quality": 61, "speed": 3 }
   }
 }
@@ -598,8 +596,8 @@ int main() {
   const auto loaded_preset = awj::load_user_preset_file(preset_test_path);
   if (!loaded_preset || loaded_preset->formats[1].quality != 61 ||
       loaded_preset->formats[1].speed.value_or(-1) != 3 ||
-      loaded_preset->formats[0].avif_color_representation !=
-          awj::AvifColorRepresentation::rgb_identity ||
+      loaded_preset->formats[0].color_representation !=
+          awj::ColorRepresentation::rgb_identity ||
       loaded_preset->formats[0].quality !=
           awj::encoding_defaults::default_avif_quality) {
     std::filesystem::remove(preset_test_path, preset_test_ec);
@@ -617,8 +615,8 @@ int main() {
   const auto legacy_preset = awj::load_user_preset_file(preset_test_path);
   if (!legacy_preset || legacy_preset->formats[0].visual_quality ||
       legacy_preset->formats[0].speed.value_or(-1) != 5 ||
-      legacy_preset->formats[0].avif_color_representation !=
-          awj::AvifColorRepresentation::yuv) {
+      legacy_preset->formats[0].color_representation !=
+          awj::ColorRepresentation::yuv) {
     std::filesystem::remove(preset_test_path, preset_test_ec);
     return fail("legacy one-item optional preset arrays were not migrated on load.");
   }
@@ -724,19 +722,19 @@ int main() {
   }
 
   parsed = awj::parse_arguments(
-      {L"--avif-color-representation", L"source", L"--append-png-suffix"});
-  if (!parsed || parsed->config.avif_color_representation !=
-                      awj::AvifColorRepresentation::source ||
+      {L"--color", L"source", L"--append-png-suffix"});
+  if (!parsed || parsed->config.color_representation !=
+                      awj::ColorRepresentation::source ||
       !parsed->config.append_png_suffix) {
     return fail("CLI AVIF color representation or AVIF.png suffix did not parse.");
   }
   parsed = awj::parse_arguments(
-      {L"--avif-color-representation", L"rgb", L"--chroma", L"420"});
+      {L"--color", L"rgb", L"--chroma", L"420"});
   if (parsed || parsed.error().find("必须使用 4:4:4") == std::string::npos) {
     return fail("CLI did not reject RGB Identity with 420 chroma.");
   }
   parsed = awj::parse_arguments(
-      {L"--avif-color-representation", L"rgb", L"--avif-encoder", L"svt"});
+      {L"--color", L"rgb", L"--avif-encoder", L"svt"});
   if (parsed || parsed.error().find("已移除") == std::string::npos) {
     return fail("CLI did not reject RGB Identity with SVT.");
   }
@@ -760,7 +758,7 @@ int main() {
        L"--mastering-display", L"--content-light", L"--experimental-encoders",
        L"--large-image-priority"}) {
     parsed = awj::parse_arguments({removed, L"1"});
-    if (parsed || parsed.error().find("已移除") == std::string::npos)
+    if (parsed || parsed.error().find("未知参数") == std::string::npos)
       return fail("Removed encoder-specific option was accepted.");
   }
   parsed = awj::parse_arguments({L"--avif-encoder", L"aom", L"--color-primaries", L"9",
@@ -799,74 +797,36 @@ int main() {
     }
   }
 
-  const auto help = awj::help_text();
-  if (help.find("--delete-source") == std::string::npos ||
-      help.find("--no-delete-source") == std::string::npos ||
-      help.find("log/summery.csv") == std::string::npos ||
-      help.find("默认 number") == std::string::npos ||
-      help.find("默认 overwrite") != std::string::npos)
-    return fail("Help does not describe queue recycling, merged logs or numbering defaults.");
-  if (help.find("visual-quality-gpu") != std::string::npos ||
-      help.find("使用 CPU 计算 luma、GMSD 与 MS-SSIM 指标") == std::string::npos) {
-    return fail("帮助文本没有反映纯 CPU 视觉质量计算。");
+  for (const bool zh : {true, false}) {
+    const auto brief = awj::help_text(false, zh, 180);
+    const auto help = awj::help_text(true, zh);
+    if (!brief.starts_with("AWJimage ") || brief.find("--gainmap") == std::string::npos ||
+        brief.find("--stdin-scrgb") != std::string::npos || help.find("--jpg-progressive") == std::string::npos ||
+        help.find("--cpu-affinity") == std::string::npos || help.find("--studio") != std::string::npos ||
+        help.find("--stdout-scrgb") == std::string::npos || help.find("{sha256}") == std::string::npos)
+      return fail("CLI public help groups are incomplete.");
+    const auto detailed = awj::help_text(true, zh, 180);
+    if (brief.find(zh ? "100 为无损" : "100 is lossless") == std::string::npos ||
+        brief.find(zh ? "JPG 始终有损" : "JPG is always lossy") == std::string::npos ||
+        detailed.find("AVIF 70") == std::string::npos ||
+        detailed.find("--resize fixed --scale 50") == std::string::npos ||
+        detailed.find("force-full") == std::string::npos)
+      return fail("Quality limits, format defaults or option guidance missing from help.");
+    const auto narrow = awj::help_text(true, zh, 48);
+    if (narrow.find("--experimental-clamped-grid-padding\n                              ") == std::string::npos ||
+        awj::help_text(false, zh, 80, true).find("\x1b[34m") == std::string::npos)
+      return fail("Hanging indentation or terminal colors changed.");
   }
-  if (help.find(awj::compat::format("AVIF q{}",
-                            awj::encoding_defaults::default_avif_quality)) ==
-          std::string::npos ||
-      help.find(awj::compat::format("WebP q{}",
-                            awj::encoding_defaults::default_webp_quality)) ==
-          std::string::npos ||
-      help.find(awj::compat::format("JPG q{}",
-                            awj::encoding_defaults::default_jpegli_quality)) ==
-          std::string::npos ||
-      help.find("<png|avif|webp|jxl|jpg>") == std::string::npos ||
-      help.find("--jpeg-progressive-level") == std::string::npos ||
-      help.find("--avif-encoder") == std::string::npos ||
-      help.find("--experimental-encoders") != std::string::npos ||
-      help.find("zenrav1e") != std::string::npos ||
-      help.find("--svtav1hdr-crf") != std::string::npos ||
-      help.find("--svtav1hdr-keyint") != std::string::npos ||
-      help.find("--max-resolution") != std::string::npos) {
-    return fail("help text does not reflect encoding defaults.");
+  for (const auto flag : {L"--jpeg-xyb", L"--jpeg-hdr", L"--avif-color-representation", L"--jobs", L"--bit-depth",
+                          L"--444", L"--sampling", L"--summary", L"--visual_quality", L"--preserve-animation"})
+    if (awj::parse_arguments({flag, L"1"})) return fail("Legacy option was accepted.");
+  for (const auto flag : {L"--quality", L"--visual-quality"}) {
+    for (const auto invalid : {L"0", L"1.0", L"1e2", L"-1", L"q90", L" 1", L"2 "})
+      if (awj::parse_arguments({flag, invalid})) return fail("Non-positive-integer quality accepted.");
+    auto one = awj::parse_arguments({flag, L"1"});
+    auto max = awj::parse_arguments({flag, L"9999999999999999999999999999999999"});
+    if (!one || !max || one->config.visual_quality.value_or(one->config.quality) != 1 ||
+        max->config.visual_quality.value_or(max->config.quality) != 100) return fail("Quality saturation changed.");
   }
-
-  // 帮助文本必须描述实际实现。默认颜色表示是 YUV，只有显式 source/rgb 设置
-  // 才允许 Identity；HDR 源的 CICP 也不会被 BT.709 覆盖。
-  if (help.find("按 auto 色度规则重编码") == std::string::npos ||
-      help.find("默认 YUV") == std::string::npos ||
-      help.find("--avif-color-representation <yuv|source|rgb>") ==
-          std::string::npos ||
-      help.find("--append-png-suffix") == std::string::npos ||
-      help.find("按默认 420 重编码") != std::string::npos) {
-    return fail("help text does not describe the AVIF color representation contract.");
-  }
-
-  if (help.find("含 PQ/HLG 等 HDR 传输函数") == std::string::npos ||
-      help.find("源与用户都没有时才回退 BT.709") == std::string::npos) {
-    return fail("help text does not describe HDR-preserving CICP precedence.");
-  }
-
-#ifdef _WIN32
-  if (help.find("--preserve-creation-time") == std::string::npos ||
-      help.find("--preserve-modification-time") == std::string::npos ||
-      help.find("--preserve-access-time") == std::string::npos) {
-    return fail("Windows timestamp preservation flags are missing from help.");
-  }
-#else
-  if (help.find("--preserve-creation-time") != std::string::npos ||
-      help.find("--preserve-modification-time") != std::string::npos ||
-      help.find("--preserve-access-time") != std::string::npos) {
-    return fail("Linux help lists Windows-only timestamp flags.");
-  }
-#endif
-
-  static_assert(awj::encoding_defaults::default_experimental_clamped_grid_padding,
-                "clamped grid padding default changed; update the help text.");
-  if (help.find("较小的右列和底行 cell") == std::string::npos ||
-      help.find("--chroma 444") == std::string::npos ||
-      help.find("当前编码仍会拒绝") != std::string::npos) {
-    return fail("help text does not describe clamped grid edge cells.");
-  }
-
   return 0;
 }

@@ -158,6 +158,8 @@ void timing_merge_check() {
 
 void legacy_progress_check() {
   using namespace awj::studio;
+  const auto missed = parse_studio_worker_item_event("@AWJ-STUDIO/1 ITEM 0 W 1 1");
+  check(missed && missed->warning && missed->status == 'D', "structured VQ warning");
   for (const char status : std::array{'R', 'D', 'S', 'C', 'F'}) {
     const auto item = parse_studio_worker_item_event(
         "@AWJ-STUDIO/1 ITEM 0 " + std::string(1, status) + " 1 1");

@@ -177,12 +177,12 @@ struct MenuFormatParams {
   std::string threads_text{};
   std::string memory_limit_text{};
   int avif_encoder_index{};
-  int avif_color_representation_index{};
+  int color_representation_index{};
   int chroma_index{};
   int alpha_policy_index{1};
   int jpegli_progressive_index{2};
   bool jpegli_optimize_huffman{true};
-  bool jpegli_xyb{};
+  int gainmap_index{1};
   bool jxl_jpeg_lossless{true};
   bool strip_metadata{};
   bool allow_wic_fallback{true};
@@ -206,12 +206,12 @@ struct ParameterFormatParams {
   std::string bit_depth_text{};
   std::string speed_text{};
   int avif_encoder_index{};
-  int avif_color_representation_index{};
+  int color_representation_index{};
   int chroma_index{};
   int alpha_policy_index{1};
   int jpegli_progressive_index{2};
   bool jpegli_optimize_huffman{true};
-  bool jpegli_xyb{};
+  int gainmap_index{1};
   bool jxl_jpeg_lossless{true};
   std::string threads_text{};
   std::string memory_limit_text{};
@@ -230,7 +230,7 @@ struct ParameterFormatParams {
 struct StudioConfigSnapshot {
   int theme_index{};
   // 界面语言：0 = 中文（.slint 里的 msgid 原文），1 = English（bundled 翻译）。
-  int language_index{};
+  int language_index{2};
   std::string ui_font_family{};
   // 空串表示内置预设；用户预设仅保存目录清单中的 UTF-8 basename。
   std::string queue_preset_file{};

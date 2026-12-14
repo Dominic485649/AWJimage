@@ -16,6 +16,7 @@ namespace awj::studio {
 struct StudioWorkerItemEvent {
   std::size_t index{};
   char status{};
+  bool warning{};
   std::size_t completed{};
   std::size_t total{};
 };

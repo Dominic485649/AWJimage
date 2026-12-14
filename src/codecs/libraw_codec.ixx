@@ -64,7 +64,7 @@ awj::compat::expected<void, std::string> reject_multiple_raw_images(
     const LibRaw& raw,
     std::string_view source_name) {
   if (raw.imgdata.idata.raw_count > 1) {
-    return awj::compat::unexpected{awj::compat::format("暂不支持多图 RAW 输入: {}", source_name)};
+    return awj::compat::unexpected{awj::compat::format("[MULTI_IMAGE] 暂不支持多图 RAW 输入: {}", source_name)};
   }
   return {};
 }

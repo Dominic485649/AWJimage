@@ -72,7 +72,7 @@ int main(int argc, char** argv) try {
     const auto cli_input = input / (std::string{"cli-"} + char(0xff) + ".jpg");
     fs::copy_file(argv[2], cli_input);
     const auto result = awj::ui_process::capture({argv[1], "--input", cli_input.native(),
-        "--output", output.native(), "--format", "png", "--no-log", "--no-summary"});
+        "--output", output.native(), "--format", "png", "--no-log", "--no-log"});
     if (!result || !fs::is_regular_file(output / (cli_input.stem().native() + ".png")))
       throw std::runtime_error("native CLI conversion failed");
   }

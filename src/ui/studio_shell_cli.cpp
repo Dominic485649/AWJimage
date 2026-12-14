@@ -48,7 +48,7 @@ std::wstring cli_output_format_arg(awj::OutputFormat format) {
       return L"webp";
     case awj::OutputFormat::jxl:
       return L"jxl";
-    case awj::OutputFormat::jpgli:
+    case awj::OutputFormat::jpg:
       return L"jpg";
     case awj::OutputFormat::avif:
     default:
@@ -167,12 +167,12 @@ awj::shell_context_menu::FormatParams shell_format_params(const MenuFormatParams
       .threads_text = text(params.threads_text),
       .memory_limit_text = memory.empty() ? std::wstring{} : memory + L"GiB",
       .avif_encoder_index = params.avif_encoder_index,
-      .avif_color_representation_index = params.avif_color_representation_index,
+      .color_representation_index = params.color_representation_index,
       .chroma_index = params.chroma_index,
       .alpha_policy_index = params.alpha_policy_index,
       .jpegli_progressive_index = params.jpegli_progressive_index,
       .jpegli_optimize_huffman = params.jpegli_optimize_huffman,
-      .jpegli_xyb = params.jpegli_xyb,
+      .gainmap_index = params.gainmap_index,
       .jxl_jpeg_lossless = params.jxl_jpeg_lossless,
       .strip_metadata = params.strip_metadata,
       .allow_wic_fallback = params.allow_wic_fallback,
@@ -193,7 +193,7 @@ awj::shell_context_menu::MenuParams shell_menu_params(
     converted[i] = shell_format_params(menu_params[i]);
     converted[i].chroma_index = normalized_parameter_chroma_index(
         static_cast<int>(i), menu_params[i].chroma_index,
-        menu_params[i].avif_color_representation_index);
+        menu_params[i].color_representation_index);
   }
   return converted;
 }
@@ -433,6 +433,7 @@ start_studio_cli_worker(const awj::AppConfig& cfg, std::uint64_t run_id,
   if (!query_args.empty() && query_args.front() != L"--studio-probe-image") {
     args.insert(args.begin(), {L"--studio-cancel-event", event_name});
   }
+  args.insert(args.begin(), {L"--lang", awj::cli_chinese ? L"zh" : L"en"});
   args.insert(args.begin(), exe_path->native());
   auto command_line = command_line_from_args(args);
   if (command_line.size() >= 32767) {

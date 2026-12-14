@@ -29,7 +29,7 @@ int main() {
   CHECK(::mprotect(memory, page, PROT_READ) == 0);
 #endif
   awj_context* context{}; CHECK(awj_context_create(nullptr, &context) == AWJ_OK);
-  for (unsigned codec : {AWJ_CODEC_AVIF, AWJ_CODEC_WEBP, AWJ_CODEC_JPEGLI}) {
+  for (unsigned codec : {AWJ_CODEC_AVIF, AWJ_CODEC_WEBP, AWJ_CODEC_JPG}) {
     awj_frame_desc desc; awj_frame_desc_init(&desc);
     desc.width = 8; desc.height = 6; desc.format = AWJ_YUV420P; desc.plane_count = 3;
     desc.color.primaries = 1; desc.color.transfer = 13; desc.color.matrix = 6;

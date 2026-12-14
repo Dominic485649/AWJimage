@@ -1,8 +1,10 @@
 # Release guide
 
-## User review and applications
+[Home](../README.en.md) · [Build](../CONTRIBUTING.md) · [Update security](update-security.en.md) · [中文](release.md)
 
-Each version requires explicit user confirmation that the optimized MSVC Windows review build is usable and explicit approval of that version's Release notes. Automated acceptance, plan approval and approvals for an earlier version do not replace either review. Linux and SDK preparation may be brought forward where useful, but the required assets and technical gates remain mandatory.
+## Candidates and releases
+
+Obtain confirmation that the optimized Windows build works for its intended use and that the bilingual release notes and download list are approved. Linux and SDK preparation can run in parallel. Check `VERSION`, both application and SDK `vcpkg.json` files and `cmake/codec-dependencies.json` together. Put matching version and date headings at the top of both changelogs.
 
 Build Windows x64 and native Linux x64 Release from the same clean source commit and matching version tag. Preserve AVX2 / x86-64-v3, IPO/LTO, runtime policy and full third-party licenses. Record targeted tests and artifact checks, identifying the source and boundaries of any reused evidence; do not rerun unrelated full suites by default.
 
@@ -26,7 +28,7 @@ Pass all generated `asset-evidence.json` files to the application packager using
 
 ### HMOS cross-build releases from 1.3.5
 
-On 2026-11-11 the user authorized future HMOS releases without on-device validation as a prerequisite. Version 1.3.5 and later, with the exact `hmos-arm64-api26-clang23` profile, automatically use `cross-build` acceptance in the formal SDK entry. No per-version preview exception is needed; Windows/Linux remain `target-verified`.
+Version 1.3.5 and later, with the exact `hmos-arm64-api26-clang23` profile, automatically use `cross-build` acceptance in the formal SDK entry. No per-version preview exception is needed; Windows/Linux remain `target-verified`.
 
 - Preserve the clean exact tag, real Clang 23/Native 26 inputs and effective Release/IPO configuration, original static runtime, five codecs, seven actual target executables, three archive-extracted cross-linked consumers, exact C exports, full licenses, member whitelist and archive round-trip hashes.
 - The role remains `sdk:hmos-arm64-api26`, with `mode=formal`, `status=cross-linked` and `validation_tier=cross-build`. Target execution and loader are explicitly `not-run`. Passed build, link and archive checks do not claim device execution.

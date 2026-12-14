@@ -155,6 +155,7 @@ RenderingPair make_rendering_pair() {
 awj::NativeEncodeSettings rendering_settings() {
   awj::NativeEncodeSettings settings{.output_format = awj::OutputFormat::jxl,
       .quality = 100, .speed = 10, .speed_explicit = true};
+  settings.color_representation = awj::ColorRepresentation::rgb_identity;
   settings.applied_alpha = "dropped";
   settings.resources = awj::ResourcePlan{.file_parallelism = 1, .encoder_threads_per_file = 1, .global_thread_budget = 1};
   return settings;
@@ -293,9 +294,9 @@ bool is_p3_srgb(const JxlColorEncoding& color) {
 
 int encoding_policy_regressions() {
   awj::JXLImageEncoder encoder;
-  if (encoder.capabilities().bit_depths != std::vector<int>{8, 10, 12, 16})
+  if (encoder.capabilities().bit_depths != std::vector<int>{8, 10, 12, 14, 16})
     return fail("JXL depth capabilities do not match the implemented integer codestreams.");
-  const std::array<std::optional<int>, 5> requested{std::nullopt, 8, 10, 12, 16};
+  const std::array<std::optional<int>, 6> requested{std::nullopt, 8, 10, 12, 14, 16};
   for (const int input_depth : {8, 16}) {
     auto image = make_depth_fixture(input_depth);
     const auto original = image.planes[0].bytes;
@@ -325,7 +326,7 @@ int encoding_policy_regressions() {
         if (expected_depth < input_depth && encoded->lossless) return fail("JXL precision reduction claimed source losslessness.");
       }
     }
-    for (const int invalid : {0, 9, 14, 32}) {
+    for (const int invalid : {0, 9, 13, 32}) {
       auto settings = rendering_settings();
       settings.bit_depth = invalid;
       if (encoder.encode(image, settings)) return fail("JXL accepted unsupported output precision.");
@@ -443,6 +444,7 @@ int lossy_color_regressions() {
     }
     for (const bool strip : {false, true}) {
       auto settings = rendering_settings();
+      settings.color_representation = awj::ColorRepresentation::xyb;
       settings.quality = 85;
       settings.speed = 6;
       settings.bit_depth = profile % 2 ? 10 : 16;
@@ -499,6 +501,13 @@ int lossy_color_regressions() {
   if (!oracle || oracle->info.uses_original_profile != JXL_TRUE ||
       !samples_match_depth(make_depth_fixture(16), *oracle, 16, false))
     return fail(oracle ? "visual_quality=100 未保留无损原始色彩模式。" : oracle.error());
+  settings.color_representation = awj::ColorRepresentation::xyb;
+  settings.bit_depth = 14;
+  const auto xyb = encoder.encode(make_depth_fixture(16), settings);
+  if (!xyb || xyb->lossless) return fail(xyb ? "XYB Q100 unexpectedly lossless" : xyb.error());
+  const auto xybi = decode_integer_jxl(xyb->encoded.bytes);
+  if (!xybi || xybi->info.bits_per_sample != 14 || xybi->info.uses_original_profile != JXL_FALSE)
+    return fail("XYB Q100 14-bit profile mismatch");
   return 0;
 }
 
@@ -526,6 +535,17 @@ int gain_map_regressions(const std::filesystem::path& test_root) {
       .bytes = {std::byte{'<'}, std::byte{'x'}, std::byte{'/'}, std::byte{'>'}}});
   auto settings = rendering_settings();
   settings.gain_map_alternative = &pair.alternate;
+  // The 8x4 fixture has different per-pixel ratios. Check reduction separately
+  // from the full-resolution endpoint accuracy assertion below.
+  for (auto mode : {awj::GainMapMode::auto16, awj::GainMapMode::auto4}) {
+    settings.gain_map = mode;
+    const auto small = awj::JXLImageEncoder{}.encode(pair.hdr, settings);
+    const auto d = awj::gain_map_divisor(mode);
+    if (!small || small->diagnostics.rendition.gain_map_width != 8/d ||
+        small->diagnostics.rendition.gain_map_height != 4/d)
+      return fail(small ? "Reduced JHGM dimensions" : small.error());
+  }
+  settings.gain_map = awj::GainMapMode::auto_full;
   awj::JXLImageEncoder encoder;
   awj::JXLImageDecoder decoder;
   auto encoded = encoder.encode(pair.hdr, settings);
@@ -541,7 +561,7 @@ int gain_map_regressions(const std::filesystem::path& test_root) {
   if (!encoded->diagnostics.rendition.gain_map_generated || encoded->diagnostics.rendition.gain_map_width != 8 ||
       encoded->diagnostics.rendition.gain_map_height != 4 || encoded->diagnostics.rendition.gain_map_bit_depth != 8 ||
       encoded->diagnostics.timing.gain_map_compute_workers != 1)
-    return fail("JHGM actual full-resolution 8-bit map or bounded compute diagnostics are missing.");
+    return fail("JHGM actual reduced 8-bit map or bounded compute diagnostics are missing.");
   const auto box = find_box(encoded->encoded.bytes, {'j', 'h', 'g', 'm'});
   if (!box) return fail("HDR base plus SDR alternate did not emit the standard jhgm box.");
   const auto payload = std::span<const std::byte>{encoded->encoded.bytes}.subspan(box->offset + box->header_size, box->payload_size);
@@ -558,6 +578,7 @@ int gain_map_regressions(const std::filesystem::path& test_root) {
       auxiliary->info.xsize != 8 || auxiliary->info.ysize != 4)
     return fail(auxiliary ? "主图自动位深策略改变了全尺寸 8-bit 增益辅助图。" : auxiliary.error());
   auto lossy_settings = settings;
+  lossy_settings.color_representation = awj::ColorRepresentation::xyb;
   lossy_settings.quality = 85;
   const auto lossy = encoder.encode(pair.hdr, lossy_settings);
   if (!lossy) return fail(lossy.error());
@@ -648,6 +669,7 @@ int gain_map_regressions(const std::filesystem::path& test_root) {
     return fail("Stripped JHGM no longer preserves both presentations.");
 
   auto reencode_settings = rendering_settings();
+  reencode_settings.gain_map = awj::GainMapMode::auto_full;
   reencode_settings.gain_map_alternative = &both->gain_map_alternative.value();
   auto reencoded = encoder.encode(both->image, reencode_settings);
   if (!reencoded) return fail(reencoded.error());
@@ -664,6 +686,7 @@ int gain_map_regressions(const std::filesystem::path& test_root) {
     for (std::size_t x = 0; x < dark_pair.hdr.width; ++x)
       std::fill_n(dark_pair.hdr.planes[0].bytes.data() + y * dark_pair.hdr.planes[0].stride + x * 8, 6, std::byte{0});
   auto dark_settings = rendering_settings();
+  dark_settings.gain_map = awj::GainMapMode::auto_full;
   dark_settings.gain_map_alternative = &dark_pair.alternate;
   auto dark_encoded = encoder.encode(dark_pair.hdr, dark_settings);
   if (!dark_encoded) return fail(dark_encoded.error());

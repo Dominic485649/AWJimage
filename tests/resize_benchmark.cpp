@@ -110,7 +110,7 @@ awj::NativeEncodeSettings settings(awj::OutputFormat format, int threads, const 
   result.speed = awj::default_speed_for(format);
   result.bit_depth = take(awj::resolve_rendition_bit_depth(format, image, false));
   result.resources = resources(threads);
-  if (format == awj::OutputFormat::jpgli) result.chroma_mode = awj::jpeg_auto_chroma(image);
+  if (format == awj::OutputFormat::jpg) result.chroma_mode = awj::jpeg_auto_chroma(image);
   return result;
 }
 
@@ -145,7 +145,7 @@ struct Csv {
 std::unique_ptr<awj::ImageEncoder> encoder(awj::OutputFormat format) {
   switch (format) {
     case awj::OutputFormat::png: return std::make_unique<awj::PngImageEncoder>();
-    case awj::OutputFormat::jpgli: return std::make_unique<awj::JpegliImageEncoder>();
+    case awj::OutputFormat::jpg: return std::make_unique<awj::JpegliImageEncoder>();
     case awj::OutputFormat::webp: return std::make_unique<awj::WebPImageEncoder>();
     case awj::OutputFormat::jxl: return std::make_unique<awj::JXLImageEncoder>();
     case awj::OutputFormat::avif: return awj::make_avif_image_encoder(awj::AvifEncoderMode::aom);
@@ -156,7 +156,7 @@ std::unique_ptr<awj::ImageEncoder> encoder(awj::OutputFormat format) {
 std::unique_ptr<awj::ImageDecoder> decoder(awj::OutputFormat format) {
   switch (format) {
     case awj::OutputFormat::png: return std::make_unique<awj::PngImageDecoder>();
-    case awj::OutputFormat::jpgli: return std::make_unique<awj::JpegliImageDecoder>();
+    case awj::OutputFormat::jpg: return std::make_unique<awj::JpegliImageDecoder>();
     case awj::OutputFormat::webp: return std::make_unique<awj::WebPImageDecoder>();
     case awj::OutputFormat::jxl: return std::make_unique<awj::JXLImageDecoder>(8);
     case awj::OutputFormat::avif: return awj::make_avif_image_decoder(8);
@@ -219,7 +219,7 @@ int run(const fs::path& fixtures, const fs::path& output) {
         const std::array<std::pair<std::string_view, const awj::ImageBuffer*>, 2> variants{{
             {"encode_full", &decoded.image}, {"encode_scaled", &scaled}}};
         for (const auto& [phase, image] : variants) {
-          const auto options = settings(awj::OutputFormat::jpgli, threads, *image);
+          const auto options = settings(awj::OutputFormat::jpg, threads, *image);
           for (int repeat = 0; repeat <= measured_repeats; ++repeat) {
             const Timer timer;
             auto value = awj::JpegliImageEncoder{}.encode(*image, options);
@@ -237,7 +237,7 @@ int run(const fs::path& fixtures, const fs::path& output) {
   const auto small = take(awj::decode_image_for_path(fixtures / "small-rgb8.png",
       {.allow_wic_fallback = false, .native_pixels = true}));
   const std::array<std::pair<awj::OutputFormat, std::string_view>, 5> formats{{
-      {awj::OutputFormat::png, "png"}, {awj::OutputFormat::jpgli, "jpegli"},
+      {awj::OutputFormat::png, "png"}, {awj::OutputFormat::jpg, "jpegli"},
       {awj::OutputFormat::webp, "webp"}, {awj::OutputFormat::jxl, "jxl"}, {awj::OutputFormat::avif, "avif-aom"}}};
   for (const auto& [format, name] : formats) {
     auto writer = encoder(format);

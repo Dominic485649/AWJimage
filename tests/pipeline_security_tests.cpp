@@ -806,7 +806,7 @@ int main(int argc, char** argv) {
         case 6: cfg.color_range = 1; break;
         case 7: cfg.bit_depth = 12; break;
         case 8: cfg.chroma_mode = awj::ChromaMode::yuv444; break;
-        case 9: cfg.avif_color_representation = awj::AvifColorRepresentation::rgb_identity; break;
+        case 9: cfg.color_representation = awj::ColorRepresentation::rgb_identity; break;
       }
       const auto guarded = awj::estimated_regular_memory(dimensions, cfg);
       if (guarded.bytes < baseline.bytes || (mode == 2 && !guarded.target_alpha) ||
@@ -860,12 +860,12 @@ int main(int argc, char** argv) {
       return fail("Gain Map planning lost an endpoint, decode-only auxiliary lifetime or conservative geometry");
 
     auto jpeg = defaults;
-    jpeg.output_format = awj::OutputFormat::jpgli;
+    jpeg.output_format = awj::OutputFormat::jpg;
     const auto sdr_jpeg = awj::estimated_regular_memory(rgb, jpeg);
     const auto unknown_jpeg = awj::estimated_regular_memory(unknown, jpeg);
     if (sdr_jpeg.profile != "v2-jpeg-sdr" || sdr_jpeg.bytes >= unknown_jpeg.bytes)
       return fail("Ordinary SDR JPEGli still reserved the complete HDR pipeline");
-    jpeg.jpeg_hdr = awj::JpegHdrMode::hdr;
+    jpeg.gain_map = awj::GainMapMode::force16;
     const auto forced_sdr = awj::estimated_regular_memory(rgb, jpeg);
     if (forced_sdr.profile != "v2-jpeg-sdr" || forced_sdr.bytes != sdr_jpeg.bytes ||
         awj::estimated_regular_memory(unknown, jpeg).profile != "v2-jpeg-hdr" ||
@@ -875,7 +875,7 @@ int main(int argc, char** argv) {
     converted_hdr.transfer_characteristics = 16;
     if (awj::estimated_regular_memory(rgb, converted_hdr).profile != "v2-jpeg-hdr")
       return fail("Explicit SDR-to-PQ conversion lost its HDR JPEG working-set budget");
-    jpeg.jpeg_hdr = awj::JpegHdrMode::sdr;
+    jpeg.gain_map = awj::GainMapMode::off;
     if (awj::estimated_regular_memory(gain, jpeg).profile != "v2-jpeg-source-sdr-presentation")
       return fail("Forced SDR Gain Map output did not plan the saved source SDR presentation");
 
@@ -1221,7 +1221,7 @@ int main(int argc, char** argv) {
     const std::vector<awj::ImageFile> oversized_probe{{.path = root / "unread-large.heic", .bytes = budget}};
     auto refused = awj::pipeline_detail::classify_work_for_avif(cfg, oversized_probe, budget);
     if (!refused || !refused->ordinary.empty() || refused->memory_rejected.size() != 1 ||
-        !refused->memory_rejected.front().preflight_error.starts_with("尺寸探测工作集 "))
+        !refused->memory_rejected.front().preflight_error.starts_with("[PROBE_MEMORY] "))
       return fail("Whole-input dimension probing was started without an adequate byte reservation.");
     cfg.output_format = awj::OutputFormat::avif;
     const auto shared_output = root / "mixed-output.avif";
@@ -1687,6 +1687,13 @@ int main(int argc, char** argv) {
   runnable_manifest_cfg.speed = 10;
   runnable_manifest_cfg.write_log = false;
   runnable_manifest_cfg.write_summary = false;
+  // The initial 13-file plan is tested above. The scheduler redistributes
+  // idle CPU leases when the runnable set shrinks, including during encode.
+  const auto valid_thread_grants = [&](const std::vector<int>& grants) {
+    return grants.size() == 13 && std::ranges::all_of(grants, [&](int count) {
+      return count >= 1 && count <= runnable_manifest_cfg.max_jobs;
+    }) && std::ranges::count(grants, 1) >= 6;  // At least 13 - (8 - 1) finish with a saturated queue.
+  };
   std::vector<int> manifest_encoder_threads(13, -1);
   std::atomic<int> manifest_started_count{0};
   auto runnable_manifest_summary = awj::run_batch(
@@ -1701,11 +1708,9 @@ int main(int argc, char** argv) {
       });
   if (!runnable_manifest_summary || runnable_manifest_summary->ok_count != 13 ||
       manifest_started_count.load(std::memory_order_relaxed) != 13 ||
-      manifest_encoder_threads.size() != 13 ||
-      std::ranges::any_of(manifest_encoder_threads,
-                          [](int threads) { return threads != 1; })) {
+      !valid_thread_grants(manifest_encoder_threads)) {
     return fail(runnable_manifest_summary
-                    ? "Studio manifest batch did not keep one encoder thread per image."
+                    ? "Studio manifest batch returned an invalid CPU thread grant."
                     : runnable_manifest_summary.error());
   }
 
@@ -1722,11 +1727,14 @@ int main(int argc, char** argv) {
         }
       });
   if (!runnable_scan_summary || runnable_scan_summary->ok_count != 13 ||
-      scan_encoder_threads.size() != 13 ||
-      std::ranges::any_of(scan_encoder_threads,
-                          [](int threads) { return threads != 1; })) {
+      !valid_thread_grants(scan_encoder_threads)) {
+    if (runnable_scan_summary) {
+      std::fprintf(stderr, "Successful items: %zu. Encoder threads per item:", static_cast<std::size_t>(runnable_scan_summary->ok_count));
+      for (auto count : scan_encoder_threads) std::fprintf(stderr, " %d", count);
+      std::fprintf(stderr, "\n");
+    }
     return fail(runnable_scan_summary
-                    ? "13-file scanned batch did not keep one encoder thread per image."
+                    ? "13-file scanned batch returned an invalid CPU thread grant."
                     : runnable_scan_summary.error());
   }
 

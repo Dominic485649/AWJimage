@@ -49,13 +49,13 @@ struct PresetFormat {
   std::optional<int> bit_depth{};
   std::optional<int> speed{};
   AvifEncoderMode avif_encoder{AvifEncoderMode::automatic};
-  AvifColorRepresentation avif_color_representation{
-      AvifColorRepresentation::yuv};
+  ColorRepresentation color_representation{
+      ColorRepresentation::yuv};
   ChromaMode chroma_mode{ChromaMode::auto_keep};
   AlphaModePolicy alpha_policy{AlphaModePolicy::automatic};
   int jpegli_progressive_level{2};
   bool jpegli_optimize_huffman{true};
-  bool jpegli_xyb{};
+  GainMapMode gain_map{GainMapMode::auto16};
   bool jxl_jpeg_lossless{true};
   int max_jobs{default_max_jobs()};
   std::uint64_t memory_limit_bytes{};
@@ -91,7 +91,7 @@ using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
 
 constexpr std::array<std::string_view, 5> format_keys{
-    "avif", "webp", "jxl", "jpgli", "png"};
+    "avif", "webp", "jxl", "jpg", "png"};
 
 std::size_t format_slot(OutputFormat format) noexcept {
   switch (format) {
@@ -101,7 +101,7 @@ std::size_t format_slot(OutputFormat format) noexcept {
       return 1;
     case OutputFormat::jxl:
       return 2;
-    case OutputFormat::jpgli:
+    case OutputFormat::jpg:
       return 3;
     case OutputFormat::png:
     default:
@@ -111,7 +111,7 @@ std::size_t format_slot(OutputFormat format) noexcept {
 
 OutputFormat format_from_slot(std::size_t slot) noexcept {
   constexpr std::array formats{OutputFormat::avif, OutputFormat::webp,
-                               OutputFormat::jxl, OutputFormat::jpgli,
+                               OutputFormat::jxl, OutputFormat::jpg,
                                OutputFormat::png};
   return formats[std::min(slot, formats.size() - 1)];
 }
@@ -119,11 +119,12 @@ OutputFormat format_from_slot(std::size_t slot) noexcept {
 PresetFormat default_format(OutputFormat format) {
   PresetFormat value{};
   value.quality = default_quality_for(format);
+  value.color_representation = default_color(format);
   if (format == OutputFormat::avif || format == OutputFormat::webp ||
       format == OutputFormat::jxl) {
     value.speed = default_speed_for(format);
   }
-  if (format == OutputFormat::webp || format == OutputFormat::jpgli) {
+  if (format == OutputFormat::webp || format == OutputFormat::jpg) {
     value.bit_depth = encoding_defaults::default_webp_bit_depth;
   }
   return value;
@@ -144,13 +145,13 @@ awj::compat::expected<fs::path, std::string> running_executable_directory() {
     const DWORD written = GetModuleFileNameW(nullptr, buffer.data(),
                                               static_cast<DWORD>(buffer.size()));
     if (written == 0) {
-      return awj::compat::unexpected{"无法定位当前可执行文件。"};
+      return awj::compat::unexpected{awj::message("无法定位当前可执行文件。", "Cannot locate executable.")};
     }
     if (written + 1 < buffer.size()) {
       return fs::path{std::wstring_view{buffer.data(), written}}.parent_path();
     }
     if (buffer.size() > 1024u * 1024u) {
-      return awj::compat::unexpected{"当前可执行文件路径过长。"};
+      return awj::compat::unexpected{awj::message("当前可执行文件路径过长。", "Executable path too long.")};
     }
     buffer.resize(buffer.size() * 2, L'\0');
   }
@@ -159,7 +160,7 @@ awj::compat::expected<fs::path, std::string> running_executable_directory() {
   while (true) {
     const auto written = ::readlink("/proc/self/exe", buffer.data(), buffer.size());
     if (written < 0) {
-      return awj::compat::unexpected{"无法定位当前可执行文件。"};
+      return awj::compat::unexpected{awj::message("无法定位当前可执行文件。", "Cannot locate executable.")};
     }
     if (static_cast<std::size_t>(written) < buffer.size()) {
       return fs::path{std::string_view{buffer.data(),
@@ -167,7 +168,7 @@ awj::compat::expected<fs::path, std::string> running_executable_directory() {
           .parent_path();
     }
     if (buffer.size() > 1024u * 1024u) {
-      return awj::compat::unexpected{"当前可执行文件路径过长。"};
+      return awj::compat::unexpected{awj::message("当前可执行文件路径过长。", "Executable path too long.")};
     }
     buffer.resize(buffer.size() * 2, '\0');
   }
@@ -188,17 +189,17 @@ std::string utf8_from_wide_for_preset(std::wstring_view value) {
 
 awj::compat::expected<void, std::string> validate_display_name(std::string_view name) {
   if (name.empty() || name.size() > 240) {
-    return awj::compat::unexpected{"预设名称不能为空且不能超过 240 字节。"};
+    return awj::compat::unexpected{awj::message("预设名称不能为空且不能超过 240 字节。", "Preset name must contain 1 to 240 bytes.")};
   }
   if (awj::compat::ranges::any_of(name, [](unsigned char ch) {
         return ch < 0x20 || ch == 0x7f;
       })) {
-    return awj::compat::unexpected{"预设名称不能包含控制字符。"};
+    return awj::compat::unexpected{awj::message("预设名称不能包含控制字符。", "Preset names cannot contain control characters.")};
   }
   if (name == "内置默认" || name == "右键菜单" ||
       upper_ascii(std::string{name}) == "BUILT-IN DEFAULT" ||
       upper_ascii(std::string{name}) == "CONTEXT MENU") {
-    return awj::compat::unexpected{"内置默认和右键菜单名称保留给程序，不能用于用户预设。"};
+    return awj::compat::unexpected{awj::message("内置默认和右键菜单名称保留给程序，不能用于用户预设。", "This name is reserved for built-in presets.")};
   }
   return {};
 }
@@ -222,7 +223,7 @@ awj::compat::expected<std::string, std::string> safe_file_stem(std::string_view 
     stem.pop_back();
   }
   if (stem.empty() || stem == "." || stem == "..") {
-    return awj::compat::unexpected{"预设名称无法生成安全文件名。"};
+    return awj::compat::unexpected{awj::message("预设名称无法生成安全文件名。", "Preset name cannot produce a safe file name.")};
   }
   const auto upper = upper_ascii(stem.substr(0, stem.find('.')));
   static constexpr std::array reserved{"CON", "PRN", "AUX", "NUL", "COM1",
@@ -231,7 +232,7 @@ awj::compat::expected<std::string, std::string> safe_file_stem(std::string_view 
                                         "LPT3", "LPT4", "LPT5", "LPT6", "LPT7",
                                         "LPT8", "LPT9"};
   if (awj::compat::ranges::find(reserved, upper) != reserved.end()) {
-    return awj::compat::unexpected{"预设名称会生成 Windows 保留文件名。"};
+    return awj::compat::unexpected{awj::message("预设名称会生成 Windows 保留文件名。", "Preset name conflicts with a reserved Windows file name.")};
   }
   if (stem.size() > 180) {
     std::size_t end = 180;
@@ -248,7 +249,8 @@ awj::compat::expected<void, std::string> require_type(const Json& value,
   (void)value;
   if (!condition) {
     return awj::compat::unexpected{
-        awj::compat::format("预设字段 {} 必须是{}。", key, expected)};
+        awj::message_format("预设字段 {} 必须是{}。",
+        "Preset field {} requires {}.", key, expected)};
   }
   return {};
 }
@@ -259,11 +261,12 @@ awj::compat::expected<void, std::string> load_int(const Json& object,
   const auto name = std::string{key};
   if (!object.contains(name)) return {};
   const auto& value = object.at(name);
-  if (auto valid = require_type(value, value.is_number_integer(), key, "整数");
+  if (auto valid = require_type(value, value.is_number_integer(), key, awj::message("整数", "an integer"));
       !valid) return valid;
   const auto number = value.get<long long>();
   if (number < minimum || number > maximum) {
-    return awj::compat::unexpected{awj::compat::format("预设字段 {} 范围必须在 {} 到 {}。", key,
+    return awj::compat::unexpected{awj::message_format("预设字段 {} 范围必须在 {} 到 {}。",
+        "Preset field {} must be in the range {} to {}.", key,
                                        minimum, maximum)};
   }
   target = static_cast<int>(number);
@@ -283,7 +286,8 @@ awj::compat::expected<void, std::string> load_optional_int(
     if (value->size() != 1 ||
         (!value->front().is_null() && !value->front().is_number_integer())) {
       return awj::compat::unexpected{
-          awj::compat::format("预设字段 {} 必须是整数或 null。", key)};
+          awj::message_format("预设字段 {} 必须是整数或 null。",
+        "Preset field {} requires an integer or null.", key)};
     }
     value = &value->front();
   }
@@ -291,11 +295,12 @@ awj::compat::expected<void, std::string> load_optional_int(
     target.reset();
     return {};
   }
-  if (auto valid = require_type(*value, value->is_number_integer(), key, "整数或 null");
+  if (auto valid = require_type(*value, value->is_number_integer(), key, awj::message("整数或 null", "an integer or null"));
       !valid) return valid;
   const auto number = value->get<long long>();
   if (number < minimum || number > maximum) {
-    return awj::compat::unexpected{awj::compat::format("预设字段 {} 范围必须在 {} 到 {}。", key,
+    return awj::compat::unexpected{awj::message_format("预设字段 {} 范围必须在 {} 到 {}。",
+        "Preset field {} must be in the range {} to {}.", key,
                                        minimum, maximum)};
   }
   target = static_cast<int>(number);
@@ -307,7 +312,7 @@ awj::compat::expected<void, std::string> load_bool(const Json& object,
   const auto name = std::string{key};
   if (!object.contains(name)) return {};
   const auto& value = object.at(name);
-  if (auto valid = require_type(value, value.is_boolean(), key, "布尔值");
+  if (auto valid = require_type(value, value.is_boolean(), key, awj::message("布尔值", "a boolean"));
       !valid) return valid;
   target = value.get<bool>();
   return {};
@@ -321,10 +326,11 @@ awj::compat::expected<void, std::string> load_u64(const Json& object,
   if (!object.contains(name)) return {};
   const auto& value = object.at(name);
   if (auto valid = require_type(value, value.is_number_unsigned() || value.is_number_integer(),
-                                key, "非负整数"); !valid) return valid;
+                                key, awj::message("非负整数", "a non-negative integer")); !valid) return valid;
   const auto number = value.get<long long>();
   if (number < 0 || static_cast<std::uint64_t>(number) > maximum) {
-    return awj::compat::unexpected{awj::compat::format("预设字段 {} 超出范围。", key)};
+    return awj::compat::unexpected{awj::message_format("预设字段 {} 超出范围。",
+        "Preset field {} is out of range.", key)};
   }
   target = static_cast<std::uint64_t>(number);
   return {};
@@ -339,13 +345,13 @@ awj::compat::expected<AvifEncoderMode, std::string> parse_avif_encoder_value(
   const auto name = std::string{key};
   if (!object.contains(name)) return fallback;
   const auto& value = object.at(name);
-  if (auto valid = require_type(value, value.is_string(), key, "字符串"); !valid) {
+  if (auto valid = require_type(value, value.is_string(), key, awj::message("字符串", "a string")); !valid) {
     return awj::compat::unexpected{valid.error()};
   }
   const auto text = value.get<std::string>();
   if (text == "auto") return AvifEncoderMode::automatic;
   if (text == "aom") return AvifEncoderMode::aom;
-  return awj::compat::unexpected{"预设字段 avif_encoder 仅支持 auto/aom；旧编码器已移除，请修正该预设。"};
+  return awj::compat::unexpected{awj::message("预设字段 avif_encoder 仅支持 auto/aom；旧编码器已移除，请修正该预设。", "Preset avif_encoder must be auto or aom.")};
 }
 
 awj::compat::expected<ChromaMode, std::string> parse_chroma_value(
@@ -353,7 +359,7 @@ awj::compat::expected<ChromaMode, std::string> parse_chroma_value(
   const auto name = std::string{key};
   if (!object.contains(name)) return fallback;
   const auto& value = object.at(name);
-  if (auto valid = require_type(value, value.is_string(), key, "字符串"); !valid) {
+  if (auto valid = require_type(value, value.is_string(), key, awj::message("字符串", "a string")); !valid) {
     return awj::compat::unexpected{valid.error()};
   }
   const auto text = value.get<std::string>();
@@ -361,24 +367,25 @@ awj::compat::expected<ChromaMode, std::string> parse_chroma_value(
     if (const auto mode = config_detail::parse_chroma(
             std::wstring{text.begin(), text.end()})) return *mode;
   }
-  return awj::compat::unexpected{"预设字段 chroma 只支持 auto/444/422/420/400；400 仅可用于 AVIF。"};
+  return awj::compat::unexpected{awj::message("预设字段 chroma 只支持 auto/444/422/420/400；400 仅可用于 AVIF。", "Invalid preset chroma.")};
 }
 
-awj::compat::expected<AvifColorRepresentation, std::string>
-parse_avif_color_representation_value(const Json& object, std::string_view key,
-                                      AvifColorRepresentation fallback) {
+awj::compat::expected<ColorRepresentation, std::string>
+parse_color_representation_value(const Json& object, std::string_view key,
+                                      ColorRepresentation fallback) {
   const auto name = std::string{key};
   if (!object.contains(name)) return fallback;
   const auto& value = object.at(name);
-  if (auto valid = require_type(value, value.is_string(), key, "字符串"); !valid) {
+  if (auto valid = require_type(value, value.is_string(), key, awj::message("字符串", "a string")); !valid) {
     return awj::compat::unexpected{valid.error()};
   }
   const auto text = value.get<std::string>();
-  if (text == "yuv") return AvifColorRepresentation::yuv;
-  if (text == "source") return AvifColorRepresentation::source;
-  if (text == "rgb") return AvifColorRepresentation::rgb_identity;
+  if (text == "yuv") return ColorRepresentation::yuv;
+  if (text == "source") return ColorRepresentation::source;
+  if (text == "rgb") return ColorRepresentation::rgb_identity;
+  if (text == "xyb") return ColorRepresentation::xyb;
   return awj::compat::unexpected{
-      "预设字段 avif_color_representation 只支持 yuv/source/rgb。"};
+      awj::message("预设字段 color_representation 只支持 yuv/source/rgb/xyb。", "Invalid preset color representation.")};
 }
 
 awj::compat::expected<AlphaModePolicy, std::string> parse_alpha_value(
@@ -386,25 +393,25 @@ awj::compat::expected<AlphaModePolicy, std::string> parse_alpha_value(
   const auto name = std::string{key};
   if (!object.contains(name)) return fallback;
   const auto& value = object.at(name);
-  if (auto valid = require_type(value, value.is_string(), key, "字符串"); !valid) {
+  if (auto valid = require_type(value, value.is_string(), key, awj::message("字符串", "a string")); !valid) {
     return awj::compat::unexpected{valid.error()};
   }
   const auto text = value.get<std::string>();
   if (text == "force") return AlphaModePolicy::force;
   if (text == "auto") return AlphaModePolicy::automatic;
   if (text == "off") return AlphaModePolicy::off;
-  return awj::compat::unexpected{"预设字段 alpha 只支持 force/auto/off。"};
+  return awj::compat::unexpected{awj::message("预设字段 alpha 只支持 force/auto/off。", "Invalid preset alpha mode.")};
 }
 
 awj::compat::expected<void, std::string> load_size_limit(const Json& object,
                                                   ImageSizeLimit& target) {
   if (!object.contains("size_limit")) return {};
   const auto& value = object.at("size_limit");
-  if (auto valid = require_type(value, value.is_object(), "size_limit", "对象");
+  if (auto valid = require_type(value, value.is_object(), "size_limit", awj::message("对象", "an object"));
       !valid) return valid;
   if (value.contains("mode")) {
     if (auto valid = require_type(value.at("mode"), value.at("mode").is_string(),
-                                  "size_limit.mode", "字符串"); !valid) return valid;
+                                  "size_limit.mode", awj::message("字符串", "a string")); !valid) return valid;
     const auto mode = value.at("mode").get<std::string>();
     if (mode == "auto") target.mode = ImageSizeLimitMode::automatic;
     else if (mode == "none") target.mode = ImageSizeLimitMode::none;
@@ -412,7 +419,7 @@ awj::compat::expected<void, std::string> load_size_limit(const Json& object,
     else if (mode == "upscale") target.mode = ImageSizeLimitMode::upscale;
     else if (mode == "downscale") target.mode = ImageSizeLimitMode::downscale;
     else if (mode == "fixed") target.mode = ImageSizeLimitMode::fixed;
-    else return awj::compat::unexpected{"预设字段 size_limit.mode 不支持该尺寸模式。"};
+    else return awj::compat::unexpected{awj::message("预设字段 size_limit.mode 不支持该尺寸模式。", "Invalid preset scaling mode.")};
   }
   const auto one = [&](std::string_view key, std::optional<int>& member) {
     return load_optional_int(value, key, 1, 1'000'000, member);
@@ -426,10 +433,10 @@ awj::compat::expected<void, std::string> load_size_limit(const Json& object,
     if (number->is_array() && number->size() == 1) number = &number->front();
     if (number->is_null()) target.scale_percent.reset();
     else {
-      if (!number->is_number()) return awj::compat::unexpected{"预设字段 scale_percent 必须是正有限数或 null。"};
+      if (!number->is_number()) return awj::compat::unexpected{awj::message("预设字段 scale_percent 必须是正有限数或 null。", "Preset scale_percent must be numeric.")};
       const auto parsed = number->get<double>();
       if (!(parsed > 0) || parsed > std::numeric_limits<double>::max())
-        return awj::compat::unexpected{"预设字段 scale_percent 必须为正有限数。"};
+        return awj::compat::unexpected{awj::message("预设字段 scale_percent 必须为正有限数。", "Preset scale_percent must be positive and finite.")};
       target.scale_percent = parsed;
     }
   }
@@ -443,11 +450,13 @@ awj::compat::expected<void, std::string> load_size_limit(const Json& object,
 awj::compat::expected<void, std::string> load_format(const Json& object,
                                               PresetFormat& target) {
   if (!object.is_object()) {
-    return awj::compat::unexpected{"预设 formats 中的格式值必须是对象。"};
+    return awj::compat::unexpected{awj::message("预设 formats 中的格式值必须是对象。", "Preset formats must contain objects.")};
   }
-  if (auto r = load_int(object, "quality", 1, 100, target.quality); !r) return r;
-  if (auto r = load_optional_int(object, "visual_quality", 1, 100,
+  if (auto r = load_int(object, "quality", 1, std::numeric_limits<int>::max(), target.quality); !r) return r;
+  if (auto r = load_optional_int(object, "visual_quality", 1, std::numeric_limits<int>::max(),
                                  target.visual_quality); !r) return r;
+  target.quality = std::min(target.quality, 100);
+  if (target.visual_quality) target.visual_quality = std::min(*target.visual_quality, 100);
   if (auto r = load_optional_int(object, "bit_depth", 1, 16, target.bit_depth);
       !r) return r;
   if (auto r = load_optional_int(object, "speed", 0, 10, target.speed); !r) return r;
@@ -455,7 +464,12 @@ awj::compat::expected<void, std::string> load_format(const Json& object,
                          target.jpegli_progressive_level); !r) return r;
   if (auto r = load_bool(object, "jpegli_optimize_huffman",
                           target.jpegli_optimize_huffman); !r) return r;
-  if (auto r = load_bool(object, "jpegli_xyb", target.jpegli_xyb); !r) return r;
+  if (const auto it = object.find("gainmap"); it != object.end()) {
+    if (!it->is_string()) return awj::compat::unexpected{awj::message("预设 gainmap 必须是字符串。", "Preset gainmap must be a string.")};
+    const auto mode = parse_gain_map(it->get<std::string>());
+    if (!mode) return awj::compat::unexpected{awj::message("预设 gainmap 模式无效。", "Invalid preset gainmap mode.")};
+    target.gain_map = *mode;
+  }
   if (auto r = load_bool(object, "jxl_jpeg_lossless", target.jxl_jpeg_lossless); !r) return r;
   if (auto r = load_int(object, "threads", 1, encoding_defaults::max_automatic_thread_budget,
                          target.max_jobs); !r) return r;
@@ -469,10 +483,10 @@ awj::compat::expected<void, std::string> load_format(const Json& object,
   auto avif = parse_avif_encoder_value(object, "avif_encoder", target.avif_encoder);
   if (!avif) return awj::compat::unexpected{avif.error()};
   target.avif_encoder = *avif;
-  auto representation = parse_avif_color_representation_value(
-      object, "avif_color_representation", target.avif_color_representation);
+  auto representation = parse_color_representation_value(
+      object, "color_representation", target.color_representation);
   if (!representation) return awj::compat::unexpected{representation.error()};
-  target.avif_color_representation = *representation;
+  target.color_representation = *representation;
   auto chroma = parse_chroma_value(object, "chroma", target.chroma_mode);
   if (!chroma) return awj::compat::unexpected{chroma.error()};
   target.chroma_mode = *chroma;
@@ -504,13 +518,13 @@ Json format_json(const PresetFormat& value) {
               {"bit_depth", optional_int_json(value.bit_depth)},
               {"speed", optional_int_json(value.speed)},
               {"avif_encoder", avif_encoder_value(value.avif_encoder)},
-              {"avif_color_representation",
-               avif_color_representation_name(value.avif_color_representation)},
+              {"color_representation",
+               color_representation_name(value.color_representation)},
               {"chroma", chroma_mode_name(value.chroma_mode)},
               {"alpha", alpha_mode_policy_name(value.alpha_policy)},
               {"jpegli_progressive_level", value.jpegli_progressive_level},
               {"jpegli_optimize_huffman", value.jpegli_optimize_huffman},
-              {"jpegli_xyb", value.jpegli_xyb},
+              {"gainmap", gain_map_name(value.gain_map)},
               {"jxl_jpeg_lossless", value.jxl_jpeg_lossless},
               {"threads", value.max_jobs},
               {"memory_limit_bytes", value.memory_limit_bytes},
@@ -540,7 +554,8 @@ awj::compat::expected<std::vector<std::wstring>, std::string> cli_arguments(
   constexpr std::size_t max_token_bytes = 4096;
   constexpr std::size_t max_total_bytes = 16 * 1024;
   if (tokens.size() > max_tokens)
-    return awj::compat::unexpected{awj::compat::format("预设 {} 不能超过 256 个参数。", key)};
+    return awj::compat::unexpected{awj::message_format("预设 {} 不能超过 256 个参数。",
+        "Preset {} exceeds 256 arguments.", key)};
   std::size_t total = 0;
   std::vector<std::wstring> result;
   result.reserve(tokens.size());
@@ -548,8 +563,8 @@ awj::compat::expected<std::vector<std::wstring>, std::string> cli_arguments(
     for (const auto& token : tokens) {
       if (token.size() > max_token_bytes || token.find('\0') != std::string::npos ||
           token.size() > max_total_bytes - total)
-        return awj::compat::unexpected{awj::compat::format(
-            "预设 {} 单项最多 4096 字节、总计最多 16 KiB，且不能包含 NUL。", key)};
+        return awj::compat::unexpected{awj::message_format("预设 {} 单项最多 4096 字节、总计最多 16 KiB，且不能包含 NUL。",
+        "Preset {} exceeds the argument size limit.", key)};
       total += token.size();
       // dump 严格校验程序创建的 UTF-8；文件输入已经过 JSON 解析校验。
       (void)Json(token).dump();
@@ -563,7 +578,8 @@ awj::compat::expected<std::vector<std::wstring>, std::string> cli_arguments(
 #endif
     }
   } catch (const std::exception&) {
-    return awj::compat::unexpected{awj::compat::format("预设 {} 必须包含有效 UTF-8 字符串。", key)};
+    return awj::compat::unexpected{awj::message_format("预设 {} 必须包含有效 UTF-8 字符串。",
+        "Preset {} requires valid UTF-8 strings.", key)};
   }
   return result;
 }
@@ -574,8 +590,19 @@ awj::compat::expected<void, std::string> load_cli_arguments(
   if (it == document.end()) return {};
   if (!it->is_array() || it->size() > 256 ||
       !std::all_of(it->begin(), it->end(), [](const auto& token) { return token.is_string(); }))
-    return awj::compat::unexpected{awj::compat::format("预设 {} 必须是最多 256 项的字符串数组。", key)};
-  target = it->get<std::vector<std::string>>();
+    return awj::compat::unexpected{awj::message_format("预设 {} 必须是最多 256 项的字符串数组。",
+        "Preset {} must be an array of up to 256 strings.", key)};
+  const auto tokens = it->get<std::vector<std::string>>();
+  target.clear();
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const auto* opt = cli_option(tokens[i]);
+    if (!opt || opt->key.empty()) {
+      while (i + 1 < tokens.size() && !cli_option(tokens[i + 1])) ++i;
+      continue;
+    }
+    target.push_back(tokens[i]);
+    if (!opt->arg.empty() && i + 1 < tokens.size()) target.push_back(tokens[++i]);
+  }
   return {};
 }
 
@@ -587,13 +614,13 @@ awj::compat::expected<void, std::string> atomic_write(const fs::path& path,
   fs::remove(temporary, ec);
   {
     std::ofstream output{temporary, std::ios::binary | std::ios::trunc};
-    if (!output) return awj::compat::unexpected{"无法创建预设临时文件。"};
+    if (!output) return awj::compat::unexpected{awj::message("无法创建预设临时文件。", "Cannot create temporary preset.")};
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
     output.flush();
     if (!output) {
       output.close();
       fs::remove(temporary, ec);
-      return awj::compat::unexpected{"写入预设临时文件失败。"};
+      return awj::compat::unexpected{awj::message("写入预设临时文件失败。", "Cannot write temporary preset.")};
     }
   }
 #ifdef _WIN32
@@ -614,14 +641,15 @@ awj::compat::expected<void, std::string> atomic_write(const fs::path& path,
   }
   if (!moved) {
     fs::remove(temporary, ec);
-    return awj::compat::unexpected{awj::compat::format("原子替换预设文件失败，Windows 错误 {}。", error)};
+    return awj::compat::unexpected{awj::message_format("原子替换预设文件失败，Windows 错误 {}。",
+        "Atomic preset replacement failed. Windows error {}", error)};
   }
 #else
   fs::rename(temporary, path, ec);
   if (ec) {
     const auto error = ec.message();
     fs::remove(temporary, ec);
-    return awj::compat::unexpected{"原子替换预设文件失败：" + error};
+    return awj::compat::unexpected{awj::message("原子替换预设文件失败：", "Atomic preset replacement failed. ") + error};
   }
 #endif
   return {};
@@ -632,16 +660,17 @@ awj::compat::expected<preset_jsonc::Document, std::string> read_source(
   try {
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
-    if (ec || size > maximum) return awj::compat::unexpected{"预设文件不可读或超过大小限制。"};
+    if (ec || size > maximum) return awj::compat::unexpected{awj::message("预设文件不可读或超过大小限制。", "Preset file unreadable or too large.")};
     std::ifstream input{path, std::ios::binary};
-    if (!input) return awj::compat::unexpected{"无法读取预设文件。"};
+    if (!input) return awj::compat::unexpected{awj::message("无法读取预设文件。", "Cannot read preset file.")};
     std::string raw(static_cast<std::size_t>(size), '\0');
     input.read(raw.data(), static_cast<std::streamsize>(raw.size()));
     if (!input || input.peek() != std::char_traits<char>::eof())
-      return awj::compat::unexpected{"读取期间预设文件发生变化。"};
+      return awj::compat::unexpected{awj::message("读取期间预设文件发生变化。", "Preset changed while reading.")};
     return preset_jsonc::parse(std::move(raw));
   } catch (const std::exception& error) {
-    return awj::compat::unexpected{awj::compat::format("预设 JSONC 无法解析：{}", error.what())};
+    return awj::compat::unexpected{awj::message_format("预设 JSONC 无法解析：{}",
+        "Invalid preset JSONC. {}", error.what())};
   }
 }
 
@@ -701,17 +730,17 @@ awj::compat::expected<void, std::string> restore_operation(const fs::path& direc
       journal.value("schema", 0) != 1 || !journal.contains("file") ||
       !journal["file"].is_string() || !journal.contains("before") ||
       !(journal["before"].is_null() || journal["before"].is_string())) {
-    return awj::compat::unexpected{"预设恢复记录无效，未修改文件。"};
+    return awj::compat::unexpected{awj::message("预设恢复记录无效，未修改文件。", "Invalid preset recovery record. Files unchanged.")};
   }
   const auto file = path_from_utf8(journal["file"].get<std::string>());
   if (file != file.filename() || file.empty() ||
       (file.extension() != ".jsonc" && file.extension() != ".json")) {
-    return awj::compat::unexpected{"预设恢复记录包含非法路径。"};
+    return awj::compat::unexpected{awj::message("预设恢复记录包含非法路径。", "Unsafe preset recovery path.")};
   }
   if (journal["before"].is_string()) return atomic_write(directory / file, journal["before"].get<std::string>());
   std::error_code ec;
   fs::remove(directory / file, ec);
-  if (ec) return awj::compat::unexpected{"无法回滚新建预设：" + ec.message()};
+  if (ec) return awj::compat::unexpected{awj::message("无法回滚新建预设：", "Cannot roll back new preset. ") + ec.message()};
   return {};
 }
 
@@ -720,18 +749,18 @@ awj::compat::expected<void, std::string> change_file(const fs::path& path,
     const std::function<awj::compat::expected<void, std::string>()>& synchronize) {
   const auto journal_path = path.parent_path() / ".awj-operation.json";
   std::error_code ec;
-  if (fs::exists(journal_path, ec) || ec) return awj::compat::unexpected{"存在未完成的预设操作，请重新打开程序恢复。"};
+  if (fs::exists(journal_path, ec) || ec) return awj::compat::unexpected{awj::message("存在未完成的预设操作，请重新打开程序恢复。", "Restart to recover the unfinished preset operation.")};
   Json before = nullptr;
   if (fs::exists(path, ec)) {
     const auto size = fs::file_size(path, ec);
-    if (ec || size > 1024u * 1024u) return awj::compat::unexpected{"原预设不可读或超过 1 MiB。"};
+    if (ec || size > 1024u * 1024u) return awj::compat::unexpected{awj::message("原预设不可读或超过 1 MiB。", "Original preset unreadable or larger than 1 MiB.")};
     std::ifstream input{path, std::ios::binary};
     std::string raw(static_cast<std::size_t>(size), '\0');
     input.read(raw.data(), static_cast<std::streamsize>(raw.size()));
-    if (!input) return awj::compat::unexpected{"无法备份原预设。"};
+    if (!input) return awj::compat::unexpected{awj::message("无法备份原预设。", "Cannot back up original preset.")};
     before = std::move(raw);
   }
-  if (ec) return awj::compat::unexpected{"无法检查原预设：" + ec.message()};
+  if (ec) return awj::compat::unexpected{awj::message("无法检查原预设：", "Cannot inspect original preset. ") + ec.message()};
   const Json journal{{"owner", "AWJimage"}, {"schema", 1},
                      {"file", path_utf8(path.filename())}, {"before", before}};
   if (auto saved = atomic_write(journal_path, journal.dump()); !saved) return saved;
@@ -740,18 +769,18 @@ awj::compat::expected<void, std::string> change_file(const fs::path& path,
     if (content) changed = atomic_write(path, *content);
     else {
       fs::remove(path, ec);
-      if (ec) changed = awj::compat::unexpected{"删除预设失败：" + ec.message()};
+      if (ec) changed = awj::compat::unexpected{awj::message("删除预设失败：", "Cannot delete preset. ") + ec.message()};
     }
     if (changed && synchronize) changed = synchronize();
   } catch (const std::exception& error) {
     changed = awj::compat::unexpected{std::string{error.what()}};
   } catch (...) {
-    changed = awj::compat::unexpected{std::string{"同步预设时发生未知错误。"}};
+    changed = awj::compat::unexpected{std::string{awj::message("同步预设时发生未知错误。", "Unexpected error synchronizing presets.")}};
   }
   if (!changed) {
     auto restored = restore_operation(path.parent_path(), journal);
     if (restored && synchronize) restored = synchronize();
-    if (!restored) return awj::compat::unexpected{changed.error() + " 恢复尚未完成：" + restored.error()};
+    if (!restored) return awj::compat::unexpected{changed.error() + awj::message(" 恢复尚未完成：", " Recovery incomplete. ") + restored.error()};
     fs::remove(journal_path, ec);
     return changed;
   }
@@ -762,12 +791,12 @@ awj::compat::expected<void, std::string> change_file(const fs::path& path,
   if (auto result = atomic_write(journal_path, committed.dump()); !result) {
     auto restored = restore_operation(path.parent_path(), journal);
     if (restored && synchronize) restored = synchronize();
-    if (!restored) return awj::compat::unexpected{result.error() + " 恢复尚未完成：" + restored.error()};
+    if (!restored) return awj::compat::unexpected{result.error() + awj::message(" 恢复尚未完成：", " Recovery incomplete. ") + restored.error()};
     fs::remove(journal_path, ec);
     return result;
   }
   fs::remove(journal_path, ec);
-  if (ec) return awj::compat::unexpected{"预设已保存，但清理恢复记录失败：" + ec.message()};
+  if (ec) return awj::compat::unexpected{awj::message("预设已保存，但清理恢复记录失败：", "Preset saved but recovery cleanup failed. ") + ec.message()};
   return {};
 }
 
@@ -788,7 +817,7 @@ awj::compat::expected<void, std::string> recover_user_preset_change(
       ? awj::compat::expected<void, std::string>{awj::compat::unexpected{ec.message()}}
       : awj::compat::expected<void, std::string>{};
   preset_detail::PresetLock lock{*directory};
-  if (!lock.valid()) return awj::compat::unexpected{"另一进程正在修改预设。"};
+  if (!lock.valid()) return awj::compat::unexpected{awj::message("另一进程正在修改预设。", "Another process is editing presets.")};
   const auto path = *directory / ".awj-operation.json";
   if (!std::filesystem::exists(path, ec)) return ec
       ? awj::compat::expected<void, std::string>{awj::compat::unexpected{ec.message()}}
@@ -798,7 +827,7 @@ awj::compat::expected<void, std::string> recover_user_preset_change(
   if (!source) return awj::compat::unexpected{source.error()};
   const auto& journal = source->active;
   if (!journal.is_object() || journal.value("owner", "") != "AWJimage" ||
-      journal.value("schema", 0) != 1) return awj::compat::unexpected{"预设恢复记录无效。"};
+      journal.value("schema", 0) != 1) return awj::compat::unexpected{awj::message("预设恢复记录无效。", "Invalid preset recovery record.")};
   if (!journal.value("committed", false)) {
     if (auto restored = preset_detail::restore_operation(*directory, journal); !restored) return restored;
   }
@@ -806,7 +835,7 @@ awj::compat::expected<void, std::string> recover_user_preset_change(
     if (auto synced = synchronize(); !synced) return synced;
   }
   std::filesystem::remove(path, ec);
-  if (ec) return awj::compat::unexpected{"无法清理预设恢复记录：" + ec.message()};
+  if (ec) return awj::compat::unexpected{awj::message("无法清理预设恢复记录：", "Cannot remove preset recovery record. ") + ec.message()};
   return {};
 }
 
@@ -836,12 +865,12 @@ PresetFormat preset_format_from_config(const AppConfig& config) {
   preset.bit_depth = config.bit_depth;
   preset.speed = config.speed;
   preset.avif_encoder = config.avif_encoder;
-  preset.avif_color_representation = config.avif_color_representation;
+  if (config.color_representation != ColorRepresentation::automatic) preset.color_representation = config.color_representation;
   preset.chroma_mode = config.chroma_mode;
   preset.alpha_policy = config.alpha_policy;
   preset.jpegli_progressive_level = config.jpegli_progressive_level;
   preset.jpegli_optimize_huffman = config.jpegli_optimize_huffman;
-  preset.jpegli_xyb = config.jpegli_xyb;
+  preset.gain_map = config.gain_map;
   preset.jxl_jpeg_lossless = config.jxl_jpeg_lossless;
   preset.max_jobs = config.max_jobs;
   preset.memory_limit_bytes = config.memory_limit_bytes;
@@ -864,12 +893,12 @@ AppConfig config_from_user_preset(const UserPreset& preset,
   config.bit_depth = source.bit_depth;
   config.speed = source.speed;
   config.avif_encoder = source.avif_encoder;
-  config.avif_color_representation = source.avif_color_representation;
+  config.color_representation = supports_color_selection(format) ? source.color_representation : ColorRepresentation::automatic;
   config.chroma_mode = source.chroma_mode;
   config.alpha_policy = source.alpha_policy;
   config.jpegli_progressive_level = source.jpegli_progressive_level;
   config.jpegli_optimize_huffman = source.jpegli_optimize_huffman;
-  config.jpegli_xyb = source.jpegli_xyb;
+  config.gain_map = source.gain_map;
   config.jxl_jpeg_lossless = source.jxl_jpeg_lossless;
   config.max_jobs = source.max_jobs;
   config.memory_limit_bytes = source.memory_limit_bytes;
@@ -879,7 +908,7 @@ AppConfig config_from_user_preset(const UserPreset& preset,
 
 awj::compat::expected<void, std::string> validate_user_preset(const UserPreset& preset) {
   if (preset.schema != user_preset_schema) {
-    return awj::compat::unexpected{"预设 schema 只支持 1。"};
+    return awj::compat::unexpected{awj::message("预设 schema 只支持 1。", "Preset schema must be 1.")};
   }
   if (auto valid = preset_detail::validate_display_name(preset.name); !valid) {
     return valid;
@@ -888,7 +917,7 @@ awj::compat::expected<void, std::string> validate_user_preset(const UserPreset& 
       awj::compat::ranges::any_of(preset.description, [](unsigned char ch) {
         return ch == 0;
       })) {
-    return awj::compat::unexpected{"预设简介为空字符或长度超过 16 KiB。"};
+    return awj::compat::unexpected{awj::message("预设简介为空字符或长度超过 16 KiB。", "Invalid preset description or length exceeds 16 KiB.")};
   }
   if (auto filename = preset_detail::safe_file_stem(preset.name); !filename) {
     return awj::compat::unexpected{filename.error()};
@@ -900,12 +929,14 @@ awj::compat::expected<void, std::string> validate_user_preset(const UserPreset& 
     if (!args) return awj::compat::unexpected{args.error()};
     auto syntax = parse_arguments_impl(*args, default_app_config(), true,
         {.finalize = false, .conversion_only = true});
-    if (!syntax) return awj::compat::unexpected{awj::compat::format("预设 {}：{}", key, syntax.error())};
+    if (!syntax) return awj::compat::unexpected{awj::message_format("预设 {}：{}",
+        "Preset {}. {}", key, syntax.error())};
   }
   for (std::size_t i = 0; i < preset.formats.size(); ++i) {
     auto config = config_from_user_preset(preset, preset_detail::format_from_slot(i));
     if (auto valid = validate_config(config); !valid) {
-      return awj::compat::unexpected{awj::compat::format("预设 {} 参数无效：{}",
+      return awj::compat::unexpected{awj::message_format("预设 {} 参数无效：{}",
+        "Invalid arguments in preset {}. {}",
                                          preset_detail::format_keys[i], valid.error())};
     }
   }
@@ -918,17 +949,17 @@ awj::compat::expected<UserPreset, std::string> load_user_preset_file(
     auto source = preset_detail::read_source(path, preset_jsonc::max_file_bytes);
     if (!source) return awj::compat::unexpected{source.error()};
     const auto& document = source->active;
-    if (!document.is_object()) return awj::compat::unexpected{"预设根节点必须是对象。"};
+    if (!document.is_object()) return awj::compat::unexpected{awj::message("预设根节点必须是对象。", "Preset root must be an object.")};
     if (document.contains("schema") &&
         (!document.at("schema").is_number_integer() ||
          document.at("schema") != user_preset_schema))
-      return awj::compat::unexpected{"预设 schema 必须为整数 1。"};
+      return awj::compat::unexpected{awj::message("预设 schema 必须为整数 1。", "Preset schema must be integer 1.")};
     if (document.contains("name") && !document.at("name").is_string())
-      return awj::compat::unexpected{"预设 name 必须是字符串。"};
+      return awj::compat::unexpected{awj::message("预设 name 必须是字符串。", "Preset name must be a string.")};
     if (document.contains("description") && !document.at("description").is_string())
-      return awj::compat::unexpected{"预设 description 必须是字符串。"};
+      return awj::compat::unexpected{awj::message("预设 description 必须是字符串。", "Preset description must be a string.")};
     if (document.contains("formats") && !document.at("formats").is_object())
-      return awj::compat::unexpected{"预设 formats 必须是对象。"};
+      return awj::compat::unexpected{awj::message("预设 formats 必须是对象。", "Preset formats must be an object.")};
     UserPreset preset = default_user_preset();
     preset.name = document.contains("name") ? document.at("name").get<std::string>()
                                              : preset_detail::path_utf8(path.stem());
@@ -946,9 +977,12 @@ awj::compat::expected<UserPreset, std::string> load_user_preset_file(
       const auto& formats = document.at("formats");
       for (std::size_t i = 0; i < preset.formats.size(); ++i) {
         const auto key = std::string{preset_detail::format_keys[i]};
-        if (!formats.contains(key)) continue;
-        if (auto result = preset_detail::load_format(formats.at(key), preset.formats[i]); !result)
-          return awj::compat::unexpected{awj::compat::format("预设 {}：{}", key, result.error())};
+        const auto stored = key == "jpg" && !formats.contains(key) && formats.contains("jpgli")
+            ? std::string{"jpgli"} : key;
+        if (!formats.contains(stored)) continue;
+        if (auto result = preset_detail::load_format(formats.at(stored), preset.formats[i]); !result)
+          return awj::compat::unexpected{awj::message_format("预设 {}：{}",
+        "Preset {}. {}", key, result.error())};
       }
     }
     if (auto valid = validate_user_preset(preset); !valid)
@@ -958,24 +992,26 @@ awj::compat::expected<UserPreset, std::string> load_user_preset_file(
     const auto content = preset_jsonc::serialize(preset_detail::preset_json(preset), &*source);
     if (content != source->raw) {
       if (path.extension() != ".jsonc" && path.extension() != ".json")
-        return awj::compat::unexpected{"自动迁移仅支持 .jsonc 或 .json 预设文件，原文件未修改。"};
+        return awj::compat::unexpected{awj::message("自动迁移仅支持 .jsonc 或 .json 预设文件，原文件未修改。", "Only JSONC or JSON presets can be migrated. File unchanged.")};
       std::error_code ec;
       const auto absolute = std::filesystem::absolute(path, ec);
       if (ec || std::filesystem::is_symlink(path, ec) || ec)
-        return awj::compat::unexpected{"无法自动迁移符号链接或不可访问的预设，原文件未修改。"};
+        return awj::compat::unexpected{awj::message("无法自动迁移符号链接或不可访问的预设，原文件未修改。", "Cannot migrate a symlink or inaccessible preset. File unchanged.")};
       preset_detail::PresetLock lock{absolute.parent_path()};
-      if (!lock.valid()) return awj::compat::unexpected{"另一进程正在修改预设，未自动迁移。"};
+      if (!lock.valid()) return awj::compat::unexpected{awj::message("另一进程正在修改预设，未自动迁移。", "Preset is being edited. Migration skipped.")};
       const auto latest = preset_detail::read_source(absolute, preset_jsonc::max_file_bytes);
       if (!latest || latest->raw != source->raw)
-        return awj::compat::unexpected{"预设在迁移期间发生变化，请重新加载。"};
+        return awj::compat::unexpected{awj::message("预设在迁移期间发生变化，请重新加载。", "Preset changed during migration. Reload the file.")};
       if (auto saved = preset_detail::change_file(absolute, content, {}); !saved)
-        return awj::compat::unexpected{"预设自动迁移失败：" + saved.error()};
+        return awj::compat::unexpected{awj::message("预设自动迁移失败：", "Preset migration failed. ") + saved.error()};
     }
     return preset;
   } catch (const nlohmann::json::exception& error) {
-    return awj::compat::unexpected{awj::compat::format("预设 JSONC 无法解析：{}", error.what())};
+    return awj::compat::unexpected{awj::message_format("预设 JSONC 无法解析：{}",
+        "Invalid preset JSONC. {}", error.what())};
   } catch (const std::exception& error) {
-    return awj::compat::unexpected{awj::compat::format("读取预设失败：{}", error.what())};
+    return awj::compat::unexpected{awj::message_format("读取预设失败：{}",
+        "Cannot read preset. {}", error.what())};
   }
 }
 
@@ -985,12 +1021,12 @@ awj::compat::expected<PresetCatalog, std::string> list_user_presets(bool migrate
   PresetCatalog catalog{};
   std::error_code ec;
   if (!std::filesystem::exists(*directory, ec)) {
-    if (ec) return awj::compat::unexpected{"无法读取预设目录：" + ec.message()};
+    if (ec) return awj::compat::unexpected{awj::message("无法读取预设目录：", "Cannot read preset directory. ") + ec.message()};
     return catalog;
   }
   std::map<std::string, std::size_t> name_counts;
   for (const auto& entry : std::filesystem::directory_iterator(*directory, ec)) {
-    if (ec) return awj::compat::unexpected{"无法枚举预设目录：" + ec.message()};
+    if (ec) return awj::compat::unexpected{awj::message("无法枚举预设目录：", "Cannot list preset directory. ") + ec.message()};
     if (!entry.is_regular_file(ec) || ec || entry.path().extension() != ".jsonc") continue;
     auto document = preset_detail::read_document(entry.path());
     const bool counted_name = document && document->is_object() &&
@@ -1008,7 +1044,8 @@ awj::compat::expected<PresetCatalog, std::string> list_user_presets(bool migrate
   }
   std::erase_if(catalog.presets, [&](const UserPreset& preset) {
     if (name_counts[preset_detail::upper_ascii(preset.name)] <= 1) return false;
-    catalog.errors.push_back(awj::compat::format("重复预设名称“{}”：{}，已排除。", preset.name,
+    catalog.errors.push_back(awj::message_format("重复预设名称“{}”：{}，已排除。",
+        "Excluded duplicate preset {}. {}", preset.name,
         preset_detail::path_utf8(preset.source_path.filename())));
     return true;
   });
@@ -1030,9 +1067,11 @@ awj::compat::expected<UserPreset, std::string> find_user_preset(std::string_view
       available += preset.name;
     }
     return awj::compat::unexpected{available.empty()
-                               ? awj::compat::format("未找到名称为“{}”的用户预设；预设目录中没有有效预设。",
+                               ? awj::message_format("未找到名称为“{}”的用户预设；预设目录中没有有效预设。",
+        "No preset named {}. No valid user presets available.",
                                              name)
-                               : awj::compat::format("未找到名称为“{}”的用户预设；可用预设：{}。",
+                               : awj::message_format("未找到名称为“{}”的用户预设；可用预设：{}。",
+        "No preset named {}. Available presets include {}.",
                                              name, available)};
   }
   return *it;
@@ -1048,7 +1087,8 @@ awj::compat::expected<ParseResult, std::string> parse_cli_layer(
   auto parsed = parse_arguments_impl(*args, std::move(base), true,
       {.finalize = finalize, .conversion_only = true, .override_inherited = true,
        .automatic_threads = automatic_threads});
-  if (!parsed) return awj::compat::unexpected{awj::compat::format("预设 {}：{}", key, parsed.error())};
+  if (!parsed) return awj::compat::unexpected{awj::message_format("预设 {}：{}",
+        "Preset {}. {}", key, parsed.error())};
   return parsed;
 }
 
@@ -1061,7 +1101,7 @@ awj::compat::expected<ParseResult, std::string> parse_arguments_with_user_preset
   if (!parsed || parsed->should_exit) return parsed;
   if (!parsed->preset_name && !parsed->preset_file) return parse_arguments(args);
   if (parsed->preset_name && parsed->preset_file)
-    return awj::compat::unexpected{"--preset 与 --preset-file 不能同时使用。"};
+    return awj::compat::unexpected{awj::message("--preset 与 --preset-file 不能同时使用。", "--preset and --preset-file are mutually exclusive.")};
   auto preset = parsed->preset_file
                     ? load_user_preset_file(*parsed->preset_file)
                     : find_user_preset(
@@ -1139,7 +1179,7 @@ awj::compat::expected<AppConfig, std::string> resolve_user_preset_ui_config(
       "cli_args_high_priority", std::move(base), true);
   if (!high) return awj::compat::unexpected{high.error()};
   if (high->input_was_set && high->config.input_path != ui.input_path)
-    return awj::compat::unexpected{"预设 --input 不能替换已经建立的 UI 文件队列；请在 CLI 中使用此输入覆盖。"};
+    return awj::compat::unexpected{awj::message("预设 --input 不能替换已经建立的 UI 文件队列；请在 CLI 中使用此输入覆盖。", "Preset --input cannot replace the current queue.")};
   return std::move(high->config);
 }
 
@@ -1157,42 +1197,42 @@ awj::compat::expected<std::filesystem::path, std::string> save_user_preset(
   auto path = desired_path;
   std::error_code ec;
   std::filesystem::create_directories(*directory, ec);
-  if (ec) return awj::compat::unexpected{"无法创建预设目录：" + ec.message()};
+  if (ec) return awj::compat::unexpected{awj::message("无法创建预设目录：", "Cannot create preset directory. ") + ec.message()};
   preset_detail::PresetLock lock{*directory};
-  if (!lock.valid()) return awj::compat::unexpected{"另一进程正在修改预设。"};
+  if (!lock.valid()) return awj::compat::unexpected{awj::message("另一进程正在修改预设。", "Another process is editing presets.")};
   if (overwrite) {
     path = std::filesystem::canonical(preset.source_path, ec);
     if (ec || path.parent_path() != std::filesystem::canonical(*directory, ec) || ec ||
         path.extension() != ".jsonc" || std::filesystem::is_symlink(preset.source_path, ec) || ec) {
-      return awj::compat::unexpected{"只能编辑预设目录中已选择的原文件。"};
+      return awj::compat::unexpected{awj::message("只能编辑预设目录中已选择的原文件。", "Only the selected source preset may be edited.")};
     }
   }
   if (std::filesystem::exists(desired_path, ec) &&
       (!overwrite || !std::filesystem::equivalent(path, desired_path, ec))) {
-    return awj::compat::unexpected{"预设名称或生成的文件名已被占用。"};
+    return awj::compat::unexpected{awj::message("预设名称或生成的文件名已被占用。", "Preset name or file name already used.")};
   }
-  if (ec) return awj::compat::unexpected{"无法检查预设文件：" + ec.message()};
+  if (ec) return awj::compat::unexpected{awj::message("无法检查预设文件：", "Cannot inspect preset file. ") + ec.message()};
   std::size_t injected_count = preset.shell_menu ? 1 : 0;
   for (const auto& entry : std::filesystem::directory_iterator(*directory, ec)) {
-    if (ec) return awj::compat::unexpected{"无法枚举预设目录：" + ec.message()};
+    if (ec) return awj::compat::unexpected{awj::message("无法枚举预设目录：", "Cannot list preset directory. ") + ec.message()};
     if (!entry.is_regular_file(ec) || ec || entry.path().extension() != ".jsonc") continue;
     if (overwrite && std::filesystem::equivalent(entry.path(), path, ec)) continue;
-    if (ec) return awj::compat::unexpected{"无法检查原预设文件：" + ec.message()};
+    if (ec) return awj::compat::unexpected{awj::message("无法检查原预设文件：", "Cannot inspect original preset. ") + ec.message()};
     auto document = preset_detail::read_document(entry.path());
     if (!document || !document->is_object()) continue;
     if (document->contains("name") && (*document)["name"].is_string() &&
         preset_detail::upper_ascii((*document)["name"].get<std::string>()) == preset_detail::upper_ascii(preset.name)) {
-      return awj::compat::unexpected{"预设名称已存在；创建和改名不能覆盖其他预设。"};
+      return awj::compat::unexpected{awj::message("预设名称已存在；创建和改名不能覆盖其他预设。", "This name already exists. Other presets cannot be overwritten.")};
     }
     if (document->contains("shell_menu") && (*document)["shell_menu"].is_boolean() &&
         (*document)["shell_menu"].get<bool>()) ++injected_count;
   }
-  if (injected_count > 10) return awj::compat::unexpected{"最多同时注入 10 个预设，请先取消其他预设的注入。"};
+  if (injected_count > 10) return awj::compat::unexpected{awj::message("最多同时注入 10 个预设，请先取消其他预设的注入。", "At most 10 presets can appear in the context menu.")};
   std::optional<preset_jsonc::Document> original;
   if (overwrite) {
     auto source = preset_detail::read_source(path, preset_jsonc::max_file_bytes);
     if (!source || !source->active.is_object())
-      return awj::compat::unexpected{"无法保留原预设的注释与扩展字段，未覆盖。"};
+      return awj::compat::unexpected{awj::message("无法保留原预设的注释与扩展字段，未覆盖。", "Cannot preserve comments or extensions. File unchanged.")};
     original = std::move(*source);
   }
   std::string content;
@@ -1200,7 +1240,8 @@ awj::compat::expected<std::filesystem::path, std::string> save_user_preset(
     content = preset_jsonc::serialize(preset_detail::preset_json(preset),
                                     original ? &*original : nullptr);
   } catch (const std::exception& error) {
-    return awj::compat::unexpected{awj::compat::format("无法保存预设：{}", error.what())};
+    return awj::compat::unexpected{awj::message_format("无法保存预设：{}",
+        "Cannot save preset. {}", error.what())};
   }
   if (auto saved = preset_detail::change_file(path, content, synchronize); !saved) {
     return awj::compat::unexpected{saved.error()};
@@ -1214,12 +1255,12 @@ awj::compat::expected<void, std::string> delete_user_preset(
   auto directory = user_preset_directory();
   if (!directory) return awj::compat::unexpected{directory.error()};
   preset_detail::PresetLock lock{*directory};
-  if (!lock.valid()) return awj::compat::unexpected{"另一进程正在修改预设。"};
+  if (!lock.valid()) return awj::compat::unexpected{awj::message("另一进程正在修改预设。", "Another process is editing presets.")};
   std::error_code ec;
   const auto path = std::filesystem::canonical(preset.source_path, ec);
   if (ec || path.parent_path() != std::filesystem::canonical(*directory, ec) || ec ||
       path.extension() != ".jsonc" || std::filesystem::is_symlink(preset.source_path, ec) || ec) {
-    return awj::compat::unexpected{"只能删除预设目录中已选择的用户预设；内置默认不可删除。"};
+    return awj::compat::unexpected{awj::message("只能删除预设目录中已选择的用户预设；内置默认不可删除。", "Only user presets in the preset directory can be deleted.")};
   }
   return preset_detail::change_file(path, std::nullopt, synchronize);
 }
@@ -1231,7 +1272,7 @@ awj::compat::expected<std::vector<std::wstring>, std::string> injected_user_pres
   for (const auto& preset : catalog->presets) {
     if (preset.shell_menu) names.push_back(preset_detail::path_from_utf8(preset.name).wstring());
   }
-  if (names.size() > 10) return awj::compat::unexpected{"已注入预设超过 10 个，请修正预设配置。"};
+  if (names.size() > 10) return awj::compat::unexpected{awj::message("已注入预设超过 10 个，请修正预设配置。", "Over 10 context menu presets. Check the configuration.")};
   return names;
 }
 

@@ -52,7 +52,7 @@ std::optional<StudioWorkerItemEvent> parse_studio_worker_item_event(
   }
   if (!line.empty() || fields[1].size() != 1 ||
       (fields[1][0] != 'R' && fields[1][0] != 'D' &&
-       fields[1][0] != 'S' &&
+       fields[1][0] != 'S' && fields[1][0] != 'W' &&
        fields[1][0] != 'C' && fields[1][0] != 'F')) {
     return std::nullopt;
   }
@@ -72,7 +72,8 @@ std::optional<StudioWorkerItemEvent> parse_studio_worker_item_event(
     return std::nullopt;
   }
   return StudioWorkerItemEvent{.index = *index,
-                               .status = fields[1][0],
+                               .status = fields[1][0] == 'W' ? 'D' : fields[1][0],
+                               .warning = fields[1][0] == 'W',
                                .completed = *completed,
                                .total = *total};
 }

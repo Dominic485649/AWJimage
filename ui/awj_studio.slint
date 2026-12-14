@@ -49,7 +49,7 @@ export component AwjStudio inherits Window {
     in-out property <string> preset-editor-description: "";
     in-out property <string> preset-editor-error: "";
     in-out property <int> avif-encoder-index: 0;
-    in-out property <int> avif-color-representation-index: 0;
+    in-out property <int> color-representation-index: 0;
     in property <[ComboOption]> avif-encoder-options: [{ text: @tr("自动"), enabled: true }, { text: "aom", enabled: true }];
     in-out property <string> avif-quality-default: "";
     in-out property <string> webp-quality-default: "";
@@ -68,7 +68,7 @@ export component AwjStudio inherits Window {
     in-out property <int> chroma-index: 0;
     in-out property <int> jpegli-progressive-index: 2;
     in-out property <bool> jpegli-optimize-huffman: true;
-    in-out property <bool> jpegli-xyb: false;
+    in-out property <int> gainmap-index: 1;
     in-out property <bool> jxl-jpeg-lossless: true;
     in-out property <int> alpha-policy-index: 1;
     in-out property <string> threads-text: "";
@@ -95,6 +95,7 @@ export component AwjStudio inherits Window {
     in-out property <int> theme-index: 0;
     // 0 = 中文（msgid 原文），1 = English（bundled 翻译）。
     in-out property <int> language-index: 0;
+    in-out property <int> language-preference: 2;
     in property <string> current-version: "";
     in property <[UpdateHistoryRow]> update-history;
     in-out property <int> update-channel-index: 0;
@@ -138,13 +139,13 @@ export component AwjStudio inherits Window {
     in-out property <string> menu-bit-depth-text: "";
     in-out property <string> menu-speed-text: "5";
     in-out property <int> menu-avif-encoder-index: 0;
-    in-out property <int> menu-avif-color-representation-index: 0;
+    in-out property <int> menu-color-representation-index: 0;
     in-out property <int> menu-chroma-index: 0;
     in-out property <bool> menu-install-avif-png-command: false;
     in-out property <int> menu-alpha-policy-index: 1;
     in-out property <int> menu-jpegli-progressive-index: 2;
     in-out property <bool> menu-jpegli-optimize-huffman: true;
-    in-out property <bool> menu-jpegli-xyb: false;
+    in-out property <int> menu-gainmap-index: 1;
     in-out property <bool> menu-jxl-jpeg-lossless: true;
     in-out property <bool> menu-strip-metadata: false;
     in-out property <bool> menu-allow-wic-fallback: true;
@@ -653,7 +654,7 @@ export component AwjStudio inherits Window {
 
                 if root.selected-page == 0 && root.parameter-preset-index != 1: ParameterPage {
     alpha-policy-index <=> root.alpha-policy-index;
-    avif-color-representation-index <=> root.avif-color-representation-index;
+    color-representation-index <=> root.color-representation-index;
     avif-encoder-index <=> root.avif-encoder-index;
     avif-encoder-options : root.avif-encoder-options;
     bit-depth-text <=> root.bit-depth-text;
@@ -678,7 +679,7 @@ export component AwjStudio inherits Window {
     hint-violet : root.hint-violet;
     jpegli-optimize-huffman <=> root.jpegli-optimize-huffman;
     jpegli-progressive-index <=> root.jpegli-progressive-index;
-    jpegli-xyb <=> root.jpegli-xyb;
+    gainmap-index <=> root.gainmap-index;
     jxl-jpeg-lossless <=> root.jxl-jpeg-lossless;
     max-height-text <=> root.max-height-text;
     max-long-edge-text <=> root.max-long-edge-text;
@@ -751,7 +752,7 @@ export component AwjStudio inherits Window {
     install-context-menu-requested() => { root.install-context-menu-requested(); }
     menu-allow-wic-fallback <=> root.menu-allow-wic-fallback;
     menu-alpha-policy-index <=> root.menu-alpha-policy-index;
-    menu-avif-color-representation-index <=> root.menu-avif-color-representation-index;
+    menu-color-representation-index <=> root.menu-color-representation-index;
     menu-avif-encoder-index <=> root.menu-avif-encoder-index;
     menu-bit-depth-text <=> root.menu-bit-depth-text;
     menu-chroma-index <=> root.menu-chroma-index;
@@ -760,7 +761,7 @@ export component AwjStudio inherits Window {
     menu-install-avif-png-command <=> root.menu-install-avif-png-command;
     menu-jpegli-optimize-huffman <=> root.menu-jpegli-optimize-huffman;
     menu-jpegli-progressive-index <=> root.menu-jpegli-progressive-index;
-    menu-jpegli-xyb <=> root.menu-jpegli-xyb;
+    menu-gainmap-index <=> root.menu-gainmap-index;
     menu-jxl-jpeg-lossless <=> root.menu-jxl-jpeg-lossless;
     menu-max-height-text <=> root.menu-max-height-text;
     menu-max-long-edge-text <=> root.menu-max-long-edge-text;
@@ -1007,6 +1008,7 @@ export component AwjStudio inherits Window {
     only-show-changelog-after-update <=> root.only-show-changelog-after-update;
     only-show-changelog-after-update-requested(a0) => { root.only-show-changelog-after-update-requested(a0); }
     language-index <=> root.language-index;
+    language-preference <=> root.language-preference;
     language-selection-requested(a0) => { root.language-selection-requested(a0); }
     page-gap : root.page-gap;
     panel-bg : root.panel-bg;

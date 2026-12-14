@@ -38,8 +38,8 @@ void preset_priority_check() {
   auto preset = awj::default_user_preset();
   preset.name = "UI CLI contract";
   preset.formats[0].quality = 65;
-  preset.cli_args_low_priority = {"--quality", "30", "--timeout-encode", "5", "--log", "--avif-progressive"};
-  preset.cli_args_high_priority = {"--quality", "90", "--timeout-encode", "9", "--append-png-suffix"};
+  preset.cli_args_low_priority = {"--quality", "30", "--timeout", "5", "--log", "--avif-progressive"};
+  preset.cli_args_high_priority = {"--quality", "90", "--timeout", "9", "--append-png-suffix"};
   state.user_presets.push_back(preset);
   app->set_queue_preset_index(1);
   auto cfg = config_from_ui(*app, state);

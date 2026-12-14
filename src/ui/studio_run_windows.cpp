@@ -336,6 +336,9 @@ int run_studio_ui(const wchar_t* health_event,
     sync_template_flags(*app);
     // 配置已经读进 language_index，这里让 @tr() 立刻按存下来的语言重算。
     // 必须在组件创建之后调用，此时 AwjStudio::create() 早已完成。
+    const auto language = app->get_language_preference();
+    app->set_language_index(language == 2 ? (awj::system_chinese() ? 0 : 1) : language);
+    awj::cli_chinese = app->get_language_index() == 0;
     apply_ui_language(app->get_language_index());
     restore_cached_update_history(*state);
     bool health_check_ready = false;
@@ -372,8 +375,10 @@ int run_studio_ui(const wchar_t* health_event,
       run_ui_callback(weak, "切换界面语言失败", [&] {
         if (auto app = weak.lock()) {
           // 语言不受 running 限制：它只影响界面文字，不改变任何编码参数。
-          (*app)->set_language_index(index);
-          apply_ui_language(index);
+          (*app)->set_language_preference(index);
+          (*app)->set_language_index(index == 2 ? (awj::system_chinese() ? 0 : 1) : index);
+          awj::cli_chinese = (*app)->get_language_index() == 0;
+          apply_ui_language((*app)->get_language_index());
           reload_user_preset_options(**app, *state);
           sync_update_ui(**app, *state);
         }
@@ -1428,6 +1433,7 @@ int run_shell_convert_window(int argc, wchar_t* argv[]) {
           slint::invoke_from_event_loop([weak, rows, event = *event] {
             if (auto app = weak.lock()) {
               if (auto row = rows->row_data(event.index)) {
+                row->warning = event.warning;
                 row->status = to_shared(event.status == 'R' ? "正在转码" : event.status == 'D' ? "成功" : event.status == 'S' ? "跳过" : event.status == 'C' ? "已取消" : "失败");
                 row->state = event.status == 'R' ? 1 : (event.status == 'D' || event.status == 'S') ? 2 : event.status == 'C' ? 4 : 3;
                 rows->set_row_data(event.index, *row);
@@ -1481,7 +1487,6 @@ int run_shell_convert_window(int argc, wchar_t* argv[]) {
           if (auto app = weak.lock()) {
             if (item) if (auto row = rows->row_data(*item)) {
               row->log = to_shared(line);
-              row->warning = line.find("未达标") != std::string::npos;
               rows->set_row_data(*item, *row);
             }
             (*app)->set_status_text(to_shared(line));

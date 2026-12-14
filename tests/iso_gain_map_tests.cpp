@@ -420,7 +420,7 @@ void jpeg_probe_budget_contract(const Sandbox& sandbox) {
     for (const bool fallback : {false, true}) {
       const auto insufficient = awj::probe_image_dimensions_for_path(path,
           {.allow_wic_fallback = fallback, .probe_memory_reservation_bytes = reservation - 1});
-      require(!insufficient && insufficient.error().starts_with("尺寸探测工作集 "),
+      require(!insufficient && insufficient.error().starts_with("[PROBE_MEMORY] "),
           "Valid Gain Map bypassed an insufficient probe reservation");
       const auto dimensions = take(awj::probe_image_dimensions_for_path(path,
           {.allow_wic_fallback = fallback, .probe_memory_reservation_bytes = reservation}));

@@ -984,15 +984,15 @@ int main(int argc, char** argv) {
 
   auto default_yuv_q100 = lossless_auto_chroma_settings;
   if (const int rc = verify_auto_chroma(awj::PixelFormat::gray,
-                                      awj::PixelFormat::gray, "400"); rc != 0) {
+                                      awj::PixelFormat::yuv420, "420"); rc != 0) {
     return rc;
   }
   if (const int rc = verify_auto_chroma(awj::PixelFormat::unknown,
                                       awj::PixelFormat::yuv444, "444"); rc != 0) {
     return rc;
   }
-  default_yuv_q100.avif_color_representation =
-      awj::AvifColorRepresentation::yuv;
+  default_yuv_q100.color_representation =
+      awj::ColorRepresentation::yuv;
   auto default_yuv_q100_encoded =
       aom->encode(make_test_image(), default_yuv_q100);
   if (!default_yuv_q100_encoded || !default_yuv_q100_encoded->lossless ||
@@ -1010,8 +1010,8 @@ int main(int argc, char** argv) {
   auto rgb_identity = default_yuv_q100;
   rgb_identity.quality = 80;
   rgb_identity.chroma_mode = awj::ChromaMode::yuv444;
-  rgb_identity.avif_color_representation =
-      awj::AvifColorRepresentation::rgb_identity;
+  rgb_identity.color_representation =
+      awj::ColorRepresentation::rgb_identity;
   auto rgb_identity_encoded = aom->encode(make_test_image(), rgb_identity);
   if (!rgb_identity_encoded ||
       rgb_identity_encoded->diagnostics.applied_color_representation !=

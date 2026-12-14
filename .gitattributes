@@ -4,6 +4,7 @@
 /update-archive.json.sig text eol=lf
 /update-keyring.json text eol=lf
 /update-keyring.json.sig text eol=lf
+/cmake/isolate-slint-jpeg.sh text eol=lf
 /scripts/package-linux-release.sh text eol=lf
 /scripts/release-source-fingerprint.sh text eol=lf
 /tests/sdk_stream_posix_tests.sh text eol=lf

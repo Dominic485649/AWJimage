@@ -53,7 +53,7 @@ int main() {
       if (!awj::operation_memory_policy(cfg))
         return fail("A finite Studio snapshot or legacy input-only opt-out required an OS input query.");
       const auto unknown = awj::checked_effective_memory_limit(cfg, awj::MemoryStatus{});
-      if (unknown || unknown.error().find("--memory-limit") == std::string::npos ||
+      if (unknown || unknown.error().find("--memory") == std::string::npos ||
           awj::checked_memory_policy_resources(cfg, unresolved, awj::MemoryStatus{}))
         return fail("Unknown finite auto became an unlimited batch/WGC/direct-backend budget.");
       for (const auto status : {awj::MemoryStatus{1, 0}, awj::MemoryStatus{0, 1}, awj::MemoryStatus{1, 1}})
@@ -188,10 +188,10 @@ int main() {
   if (awj::resolve_rendition_bit_depth(awj::OutputFormat::avif, reference, true).value_or(0) != 10 ||
       awj::avif_auto_chroma(reference.source_info->pixel_format) != awj::ChromaMode::yuv420)
     return fail("Retained reverse-map HDR base lost native precision/sampling.");
-  if (awj::gain_map_mode_for_output(awj::OutputFormat::png, awj::JpegHdrMode::automatic) != awj::GainMapDecodeMode::hdr_only ||
-      awj::gain_map_mode_for_output(awj::OutputFormat::webp, awj::JpegHdrMode::automatic) != awj::GainMapDecodeMode::sdr_only ||
-      awj::gain_map_mode_for_output(awj::OutputFormat::jpgli, awj::JpegHdrMode::sdr) != awj::GainMapDecodeMode::sdr_only ||
-      awj::gain_map_mode_for_output(awj::OutputFormat::avif, awj::JpegHdrMode::automatic) != awj::GainMapDecodeMode::preserve_both)
+  if (awj::gain_map_mode_for_output(awj::OutputFormat::png, awj::GainMapMode::auto16) != awj::GainMapDecodeMode::hdr_only ||
+      awj::gain_map_mode_for_output(awj::OutputFormat::webp, awj::GainMapMode::auto16) != awj::GainMapDecodeMode::sdr_only ||
+      awj::gain_map_mode_for_output(awj::OutputFormat::jpg, awj::GainMapMode::off) != awj::GainMapDecodeMode::sdr_only ||
+      awj::gain_map_mode_for_output(awj::OutputFormat::avif, awj::GainMapMode::auto16) != awj::GainMapDecodeMode::preserve_both)
     return fail("Target capability selected the wrong Gain Map rendition mode.");
   for (int budget : {0, 1, 2, 3, 12, 64}) for (std::uint64_t tiles : {0ull, 1ull, 4ull, 100ull})
     for (std::uint64_t pixels : {0ull, 65536ull, 262144ull, 4194304ull}) {
@@ -555,7 +555,7 @@ int main() {
   const auto avif_speed = awj::map_speed_for_format(awj::OutputFormat::avif, 10);
   const auto webp_speed = awj::map_speed_for_format(awj::OutputFormat::webp, 10);
   const auto jxl_speed = awj::map_speed_for_format(awj::OutputFormat::jxl, 10);
-  const auto jpegli_speed = awj::map_speed_for_format(awj::OutputFormat::jpgli, 10);
+  const auto jpegli_speed = awj::map_speed_for_format(awj::OutputFormat::jpg, 10);
   if (avif_speed.codec_value != 10 || webp_speed.codec_value != 0 ||
       jxl_speed.codec_value != 1 || jpegli_speed.codec_value != -1 ||
       !jpegli_speed.codec_key.empty()) {

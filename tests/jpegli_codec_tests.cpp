@@ -22,6 +22,7 @@ import awj.codec;
 import awj.config;
 import awj.image;
 import awj.pixel_conversion;
+import awj.jpeg_codec;
 import awj.jpegli_codec;
 import awj.jpeg_hdr_codec;
 import awj.gain_map;
@@ -86,9 +87,9 @@ awj::ImageBuffer make_test_image(bool metadata) {
 
 awj::NativeEncodeSettings jpegli_settings(int quality, bool strip_metadata) {
   return awj::NativeEncodeSettings{
-      .output_format = awj::OutputFormat::jpgli,
+      .output_format = awj::OutputFormat::jpg,
       .quality = quality,
-      .speed = awj::default_speed_for(awj::OutputFormat::jpgli),
+      .speed = awj::default_speed_for(awj::OutputFormat::jpg),
       .source_has_icc = !strip_metadata,
       .applied_icc = strip_metadata ? "stripped" : "kept",
       .strip_metadata = strip_metadata,
@@ -151,7 +152,7 @@ int verify_auto_sampling(const awj::JpegliImageEncoder& encoder) {
     auto image = make_sampling_image();
     // Working RGBA must not override the decoder's original source sampling.
     image.source_info = awj::ImageSourceInfo{.pixel_format = source, .bit_depth = 8};
-    const auto expected = source == awj::PixelFormat::yuv420 ? awj::ChromaMode::yuv420
+    const auto expected = (source == awj::PixelFormat::yuv420 || source == awj::PixelFormat::gray) ? awj::ChromaMode::yuv420
                         : source == awj::PixelFormat::yuv422 ? awj::ChromaMode::yuv422
                         : awj::ChromaMode::yuv444;
     auto settings = jpegli_settings(90, true);
@@ -193,7 +194,7 @@ int verify_auto_sampling(const awj::JpegliImageEncoder& encoder) {
       !jpeg_sof_matches(unknown_source->encoded.bytes, awj::ChromaMode::yuv444))
     return fail("Unknown source_info sampling was replaced by the converted working YUV420 layout.");
   if (awj::jpeg_auto_chroma(awj::ImageBuffer{}) != awj::ChromaMode::yuv444 ||
-      awj::avif_auto_chroma(awj::PixelFormat::gray) != awj::ChromaMode::yuv400)
+      awj::avif_auto_chroma(awj::PixelFormat::gray) != awj::ChromaMode::yuv420)
     return fail("Unknown JPEG auto or AVIF gray-auto behavior changed.");
   auto xyb = jpegli_settings(90, true);
   xyb.jpegli_xyb = true;
@@ -205,6 +206,61 @@ int verify_auto_sampling(const awj::JpegliImageEncoder& encoder) {
     return fail("JPEG auto source-follow changed the independent XYB sampling policy.");
   xyb.chroma_mode = awj::ChromaMode::yuv400;
   if (encoder.encode(with_source, xyb)) return fail("XYB accepted explicit JPEG 400.");
+  return 0;
+}
+
+int verify_xyb(const awj::JpegliImageEncoder& encoder) {
+  auto image = make_sampling_image();
+  image.width = 15;  // Non-vector tail, with a padded source stride.
+  auto rgb = awj::jpegli_detail::make_rgb_buffer(image.planes.front(), image.width, image.height);
+  if (!rgb) return fail(rgb.error());
+  auto mean_error = [&](const awj::ImageBuffer& decoded) {
+    double error = 0;
+    for (std::size_t y = 0; y < image.height; ++y) {
+      const auto* row = decoded.planes.front().bytes.data() + y * decoded.planes.front().stride;
+      for (std::size_t x = 0; x < image.width; ++x) for (std::size_t c = 0; c < 3; ++c)
+        error += std::abs(std::to_integer<int>(row[4 * x + c]) -
+                          std::to_integer<int>((*rgb)[3 * (y * image.width + x) + c]));
+    }
+    return error / static_cast<double>(rgb->size());
+  };
+  for (const bool strip : {false, true}) {
+    auto settings = jpegli_settings(100, strip);
+    settings.jpegli_xyb = true;
+    settings.chroma_mode = strip ? awj::ChromaMode::auto_keep : awj::ChromaMode::yuv444;
+    auto encoded = encoder.encode(image, settings);
+    if (!encoded) return fail(encoded.error());
+    if (!encoded->diagnostics.jpegli_xyb || encoded->diagnostics.applied_icc != "essential-xyb" ||
+        encoded->diagnostics.applied_matrix_coefficients != 0) return fail("Missing XYB diagnostics.");
+    settings.jpegli_rgb8_input = *rgb;
+    auto cached = encoder.encode(image, settings);
+    if (!cached || encoded->encoded.bytes != cached->encoded.bytes) return fail("Cached RGB bypassed XYB conversion.");
+
+    auto& bytes = encoded->encoded.bytes;
+    awj::JpegliImageDecoder jpegli;
+    awj::JpegImageDecoder turbo;
+    for (const awj::ImageDecoder* decoder : {static_cast<const awj::ImageDecoder*>(&jpegli),
+                                            static_cast<const awj::ImageDecoder*>(&turbo)}) {
+      auto decoded = decoder->decode_memory(bytes, "xyb", {.copy_metadata_payloads = !strip, .native_pixels = true});
+      if (!decoded) return fail(decoded.error());
+      const auto& output = decoded->image;
+      if (!output.source_info || output.source_info->color_primaries != 1 ||
+          output.source_info->transfer_characteristics != 13 || has_metadata_kind(output, awj::MetadataKind::icc) ||
+          mean_error(output) > 6.0) return fail("XYB did not round-trip to sRGB or retained a stale XYB ICC.");
+    }
+    // Remove the profile from the test copy. Raw components must now be
+    // visibly different from RGB. This catches tagging unconverted RGB.
+    const std::string_view file{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+    const auto pos = file.find("ICC_PROFILE");
+    if (pos == file.npos || pos < 4 || file.substr(pos - 4, 2) != "\xff\xe2" ||
+        file.find("ICC_PROFILE", pos + 1) != file.npos || file.find("A2B0") == file.npos)
+      return fail("XYB requires one complete ICC profile with a forward transform.");
+    const auto length = (std::to_integer<unsigned>(bytes[pos - 2]) << 8) | std::to_integer<unsigned>(bytes[pos - 1]);
+    if (length < 16 || length > bytes.size() - pos + 2) return fail("Invalid XYB APP2 length.");
+    bytes.erase(bytes.begin() + (pos - 4), bytes.begin() + (pos - 2 + length));
+    const auto raw = turbo.decode_memory(bytes, "xyb-without-profile");
+    if (!raw || mean_error(raw->image) < 25.0) return fail("XYB encoder still wrote ordinary RGB samples.");
+  }
   return 0;
 }
 
@@ -319,6 +375,7 @@ int main(int argc, char** argv) {
   if (const int result = verify_gain_map_sdr_icc(encoder)) return result;
   if (argc == 2 && std::string_view{argv[1]} == "--gain-map-color-only") return 0;
   if (const int result = verify_auto_sampling(encoder)) return result;
+  if (const int result = verify_xyb(encoder)) return result;
   auto encoded = encoder.encode(make_test_image(true), jpegli_settings(42, false));
   if (!encoded) {
     return fail(encoded.error());
@@ -344,8 +401,8 @@ int main(int argc, char** argv) {
     auto cached = encoder.encode(image, settings);
     if (!cached || cached->encoded.bytes != jpeg->encoded.bytes) return fail("JPG scanline conversion differs from cached RGB input.");
   }
-  for (const auto name : {L"jpg", L"jpeg", L"jpgli", L"jpegli"})
-    if (awj::config_detail::parse_output_format(name) != awj::OutputFormat::jpgli) return fail("JPG CLI alias is incompatible.");
+  for (const auto name : {L"jpg"})
+    if (awj::config_detail::parse_output_format(name) != awj::OutputFormat::jpg) return fail("JPG CLI alias is incompatible.");
   if (encoded->final_quality != 42 ||
       encoded->diagnostics.encoder_id != "jpegli" ||
       !encoded->diagnostics.speed_mapping.codec_key.empty() ||

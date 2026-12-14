@@ -124,14 +124,14 @@ int verify_jpeg_auto_search() {
     auto image = make_test_image();
     // Search sees expanded RGBA, but original source sampling must win.
     image.source_info = awj::ImageSourceInfo{.pixel_format = source, .bit_depth = 8};
-    const auto chroma = source == awj::PixelFormat::yuv420 ? awj::ChromaMode::yuv420
+    const auto chroma = (source == awj::PixelFormat::yuv420 || source == awj::PixelFormat::gray) ? awj::ChromaMode::yuv420
                       : source == awj::PixelFormat::yuv422 ? awj::ChromaMode::yuv422
                       : awj::ChromaMode::yuv444;
     const auto format = chroma == awj::ChromaMode::yuv420 ? awj::PixelFormat::yuv420
                       : chroma == awj::ChromaMode::yuv422 ? awj::PixelFormat::yuv422
                       : awj::PixelFormat::yuv444;
     auto searched = awj::encode_with_native_visual_quality_search(image, encoder, decoder,
-        awj::NativeEncodeSettings{.output_format = awj::OutputFormat::jpgli,
+        awj::NativeEncodeSettings{.output_format = awj::OutputFormat::jpg,
             .quality = 60, .visual_quality = 30, .chroma_mode = awj::ChromaMode::auto_keep,
             .strip_metadata = true, .visual_quality_fallback = true,
             .resources = awj::ResourcePlan{.file_parallelism = 1,

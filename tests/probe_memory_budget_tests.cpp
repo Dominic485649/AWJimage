@@ -28,7 +28,7 @@ int fail(std::string_view message) {
   return 1;
 }
 bool budget_error(const auto& result) {
-  return !result && result.error().starts_with("尺寸探测工作集 ");
+  return !result && result.error().starts_with("[PROBE_MEMORY] ");
 }
 bool write(const std::filesystem::path& path, std::span<const std::byte> bytes) {
   std::ofstream out{path, std::ios::binary};

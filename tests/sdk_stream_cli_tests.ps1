@@ -74,13 +74,13 @@ if ($single.Code -ne 0) { throw $single.Error }; Assert-Png $single.Bytes
 $broken = Invoke-Bytes $StreamCli @('--wire','--codec','png') $wire[0..170]
 if ($broken.Code -eq 0 -or $broken.Bytes.Length) { throw '截断输入未被拒绝，或出现非完整结果。' }
 if ((Get-ChildItem -LiteralPath $work -Force).Count) { throw '内存流模式创建了工作目录文件。' }
-# 兼容旧 WGC 语法，仅最终文件 sink 写出；输入保持内存，不创建 raw 临时文件。
+# 兼容scRGB 语法，仅最终文件 sink 写出；输入保持内存，不创建 raw 临时文件。
 $half = [byte[]]::new(32)
 for ($i=0; $i -lt 16; ++$i) { [BitConverter]::GetBytes([uint16]0x3c00).CopyTo($half,$i*2) }
-$wgc = Invoke-Bytes $WgcCli @('--stdin-wgc-rgba16f','2x2','-o',$work,'--format','png','--no-log','--no-summary') $half
+$wgc = Invoke-Bytes $WgcCli @('--stdin-scrgb','2x2','--in-range','hdr','-o',$work,'--format','png','--no-log') $half
 if ($wgc.Code -ne 0) { throw ([Text.Encoding]::UTF8.GetString($wgc.Bytes) + $wgc.Error) }
 $files = @(Get-ChildItem -LiteralPath $work -File -Recurse)
-if ($files.Count -ne 1 -or $files[0].Extension -ne '.png') { throw '旧 WGC CLI 未仅生成最终 PNG。' }
+if ($files.Count -ne 1 -or $files[0].Extension -ne '.png') { throw 'scRGB CLI 未仅生成最终 PNG。' }
 Assert-Png ([IO.File]::ReadAllBytes($files[0].FullName))
-'真实 FFmpeg 多帧、AWJFRM1/AWJRES1、单帧码流、截断和旧 WGC 无 raw 临时输入集成验证通过。'
+'真实 FFmpeg 多帧、AWJFRM1/AWJRES1、单帧码流、截断和scRGB 无 raw 临时输入集成验证通过。'
 '验证边界：检查了测试工作目录和已移除的 spooling 路径，未进行整个进程的系统级文件 I/O 跟踪。'

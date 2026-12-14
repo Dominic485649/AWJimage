@@ -117,11 +117,11 @@ std::unique_ptr<awj::ImageDecoder> decoder(awj::OutputFormat format) {
   }
 }
 
-awj::AppConfig config(awj::OutputFormat format, awj::JpegHdrMode mode, bool strip) {
+awj::AppConfig config(awj::OutputFormat format, awj::GainMapMode mode, bool strip) {
   auto cfg = awj::default_app_config();
-  cfg.output_format = format; cfg.jpeg_hdr = mode; cfg.strip_metadata = strip;
+  cfg.output_format = format; cfg.gain_map = mode; cfg.strip_metadata = strip;
   cfg.quality = 100; cfg.speed = 10; cfg.chroma_mode = awj::ChromaMode::yuv444;
-  cfg.avif_color_representation = awj::AvifColorRepresentation::rgb_identity;
+  cfg.color_representation = awj::ColorRepresentation::rgb_identity;
   cfg.image_size_limit.mode = awj::ImageSizeLimitMode::none;
   return cfg;
 }
@@ -150,7 +150,7 @@ void check_samples(const awj::ImageBuffer& actual, const awj::ImageBuffer& expec
   }
 }
 
-void run_case(Kind kind, awj::OutputFormat format, awj::JpegHdrMode mode, bool strip,
+void run_case(Kind kind, awj::OutputFormat format, awj::GainMapMode mode, bool strip,
               int transfer, int primaries, awj::FileLogger& logger) {
   auto decoded = input(kind, transfer, primaries);
   auto main_bytes = std::move(decoded.image.planes[0].bytes);
@@ -163,9 +163,13 @@ void run_case(Kind kind, awj::OutputFormat format, awj::JpegHdrMode mode, bool s
   const auto main_before = main_bytes, alternate_before = alternate_bytes;
   auto cfg = config(format, mode, strip);
   awj::NativeBackend backend{cfg, logger, resources};
+  if (awj::gain_map_forced(mode) && !has_hdr(kind)) {
+    require(!backend.encode_memory(decoded), "Forced gain map accepted SDR");
+    return;
+  }
   const auto encoded = take(backend.encode_memory(decoded));
   require(main_bytes == main_before && alternate_bytes == alternate_before, "编码改写了借用来源像素");
-  const bool jpeg_hdr = format == awj::OutputFormat::jpgli && mode != awj::JpegHdrMode::sdr && has_hdr(kind);
+  const bool jpeg_hdr = format == awj::OutputFormat::jpg && mode != awj::GainMapMode::off && has_hdr(kind);
   const bool expected_map = jpeg_hdr || ((format == awj::OutputFormat::avif ||
       format == awj::OutputFormat::jxl) && paired(kind));
   require(encoded.diagnostics.rendition.gain_map_generated == expected_map, "输出 Gain Map 资格与真实端点不符");
@@ -176,12 +180,12 @@ void run_case(Kind kind, awj::OutputFormat format, awj::JpegHdrMode mode, bool s
   require(restored.image.source_info.has_value(), "回读缺少颜色来源");
   require(restored.image.source_info->source_has_gain_map == expected_map, "实际增益图来源标记不符");
   const bool expected_hdr = has_hdr(kind) && (jpeg_hdr ||
-      (format != awj::OutputFormat::webp && format != awj::OutputFormat::jpgli));
+      (format != awj::OutputFormat::webp && format != awj::OutputFormat::jpg));
   require(take(awj::hdr::has_explicit_hdr_signal(restored.image)) == expected_hdr, "单层 SDR/HDR 解释与所选呈现不符");
   const bool generated_sdr = has_hdr(kind) && !paired(kind) &&
-      (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpgli);
+      (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpg);
   require(encoded.diagnostics.rendition.tone_mapped == generated_sdr, "自动滚降诊断不符");
-  if (paired(kind) && (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpgli))
+  if (paired(kind) && (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpg))
     require(encoded.diagnostics.rendition.reused_sdr, "没有优先复用已有 SDR");
   if (expected_map) {
     const auto& low = restored.gain_map_alternative->image;
@@ -190,7 +194,7 @@ void run_case(Kind kind, awj::OutputFormat format, awj::JpegHdrMode mode, bool s
         restored.gain_map_alternative->alternate_hdr_headroom_log2 == 0, "HDR/SDR headroom 方向改变");
     if (paired(kind)) check_samples(low, image(false, 16, 170, 40), 16);
   }
-  if (expected_hdr && format != awj::OutputFormat::jpgli)
+  if (expected_hdr && format != awj::OutputFormat::jpg)
     check_samples(restored.image, image(true, 48000, 40000, 30000, transfer, primaries),
         format == awj::OutputFormat::avif ? 96 : 0);
   if (paired(kind) && !expected_map && !expected_hdr)
@@ -198,7 +202,7 @@ void run_case(Kind kind, awj::OutputFormat format, awj::JpegHdrMode mode, bool s
 }
 
 void invalid_pairs(awj::FileLogger& logger) {
-  auto cfg = config(awj::OutputFormat::jxl, awj::JpegHdrMode::automatic, false);
+  auto cfg = config(awj::OutputFormat::jxl, awj::GainMapMode::auto16, false);
   cfg.image_size_limit.mode = awj::ImageSizeLimitMode::manual;
   cfg.image_size_limit.max_width = 8;
   awj::NativeBackend backend{cfg, logger, resources};
@@ -235,15 +239,15 @@ void file_cases(const fs::path& root, awj::FileLogger& logger) {
     const auto encoded = take(awj::JXLImageEncoder{}.encode(decoded.image, settings));
     const auto path = root / awj::compat::format("input-{}.jxl", static_cast<int>(kind));
     write_bytes(path, encoded.encoded.bytes);
-    for (const auto format : {awj::OutputFormat::jxl, awj::OutputFormat::avif, awj::OutputFormat::jpgli,
+    for (const auto format : {awj::OutputFormat::jxl, awj::OutputFormat::avif, awj::OutputFormat::jpg,
                               awj::OutputFormat::webp, awj::OutputFormat::png}) {
-      auto cfg = config(format, awj::JpegHdrMode::automatic, false);
+      auto cfg = config(format, awj::GainMapMode::auto16, false);
       cfg.output_dir = root / awj::compat::format("output-{}-{}", static_cast<int>(kind), static_cast<int>(format));
       awj::NativeBackend backend{cfg, logger, resources};
       const auto result = backend.encode({.path = path, .bytes = encoded.encoded.bytes.size()});
       require(result.ok, result.message);
       const bool expected_map = (paired(kind) && (format == awj::OutputFormat::jxl || format == awj::OutputFormat::avif)) ||
-          (has_hdr(kind) && format == awj::OutputFormat::jpgli);
+          (has_hdr(kind) && format == awj::OutputFormat::jpg);
       require(result.rendition.gain_map_generated == expected_map, "文件入口绕过呈现策略");
       auto reader = decoder(format);
       const auto actual = take(reader->decode(result.output_path,
@@ -263,16 +267,16 @@ int main(int argc, char** argv) {
     unsigned cases{};
     for (const bool strip : {false, true}) for (const auto kind : kinds)
       for (const auto format : {awj::OutputFormat::jxl, awj::OutputFormat::avif, awj::OutputFormat::png,
-                                awj::OutputFormat::jpgli, awj::OutputFormat::webp}) {
-        for (const auto mode : {awj::JpegHdrMode::automatic, awj::JpegHdrMode::sdr, awj::JpegHdrMode::hdr}) {
-          if (format != awj::OutputFormat::jpgli && mode != awj::JpegHdrMode::automatic) continue;
+                                awj::OutputFormat::jpg, awj::OutputFormat::webp}) {
+        for (const auto mode : {awj::GainMapMode::auto16, awj::GainMapMode::off, awj::GainMapMode::force16}) {
+          if (format != awj::OutputFormat::jpg && mode != awj::GainMapMode::auto16) continue;
           run_case(kind, format, mode, strip, 16, 9, logger); ++cases;
         }
       }
     for (const auto kind : {Kind::hdr, Kind::pair, Kind::hdr_pair})
       for (const auto format : {awj::OutputFormat::jxl, awj::OutputFormat::avif, awj::OutputFormat::png,
-                                awj::OutputFormat::jpgli, awj::OutputFormat::webp}) {
-        run_case(kind, format, awj::JpegHdrMode::automatic, false, 18, 12, logger); ++cases;
+                                awj::OutputFormat::jpg, awj::OutputFormat::webp}) {
+        run_case(kind, format, awj::GainMapMode::auto16, false, 18, 12, logger); ++cases;
       }
     invalid_pairs(logger);
     file_cases(root, logger);

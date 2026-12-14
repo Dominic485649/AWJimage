@@ -146,16 +146,16 @@ WireFormat encode(const FormatParams& p) {
       throw std::runtime_error("Menu numeric parameters are invalid.");
     awj::compat::ranges::copy(text, wire.text[i].begin());
   }
-  wire.number = {p.avif_encoder_index, p.avif_color_representation_index,
+  wire.number = {p.avif_encoder_index, p.color_representation_index,
       p.chroma_index, p.alpha_policy_index, p.jpegli_progressive_index,
-      p.jpegli_optimize_huffman, p.jpegli_xyb, p.jxl_jpeg_lossless,
+      p.jpegli_optimize_huffman, p.gainmap_index, p.jxl_jpeg_lossless,
       p.strip_metadata, p.allow_wic_fallback, p.close_on_finish,
       p.install_avif_png_command, p.size_limit_index};
   return wire;
 }
 
 FormatParams decode(const WireFormat& wire) {
-  constexpr std::array maxima{1, 2, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 4};
+  constexpr std::array maxima{1, 2, 4, 2, 2, 1, 6, 1, 1, 1, 1, 1, 4};
   static_assert(maxima.size() == WireFormat{}.number.size());
   for (std::size_t i = 0; i < maxima.size(); ++i)
     if (wire.number[i] < 0 || wire.number[i] > maxima[i])
@@ -173,10 +173,10 @@ FormatParams decode(const WireFormat& wire) {
   }
   return FormatParams{
       .quality_text = text[0], .bit_depth_text = text[1], .speed_text = text[2],
-      .avif_encoder_index = wire.number[0], .avif_color_representation_index = wire.number[1],
+      .avif_encoder_index = wire.number[0], .color_representation_index = wire.number[1],
       .chroma_index = wire.number[2], .alpha_policy_index = wire.number[3],
       .jpegli_progressive_index = wire.number[4], .jpegli_optimize_huffman = wire.number[5] != 0,
-      .jpegli_xyb = wire.number[6] != 0, .jxl_jpeg_lossless = wire.number[7] != 0,
+      .gainmap_index = wire.number[6], .jxl_jpeg_lossless = wire.number[7] != 0,
       .strip_metadata = wire.number[8] != 0, .allow_wic_fallback = wire.number[9] != 0,
       .close_on_finish = wire.number[10] != 0, .install_avif_png_command = wire.number[11] != 0,
       .size_limit_index = wire.number[12], .max_width_text = text[3], .max_height_text = text[4],

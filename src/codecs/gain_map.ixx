@@ -3,6 +3,7 @@ module;
 
 #include <algorithm>
 #include <array>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <cstddef>
@@ -35,6 +36,9 @@ import awj.resource_planner;
 import awj.encoding_defaults;
 import awj.hdr_tonemap;
 import awj.image;
+#if AWJ_HAS_JPEGLI
+import awj.jpeg_xyb;
+#endif
 import awj.large_image_plan;
 import awj.pixel_conversion;
 
@@ -644,7 +648,39 @@ awj::compat::expected<std::vector<std::vector<std::byte>>, std::string> reassemb
   return packets;
 }
 
+#if AWJ_HAS_JPEGLI
+// Borrow marker payloads only for the duration of the bounded JPEG scan.
+// The XYB decoder owns its compressed images after probe, like uhdr_dec_probe.
+struct JpegLayer {
+  std::span<const std::byte> sof, icc, iso, mpf, exif;
+  std::size_t start{}, header_end{}, sos{}, end{};
+  bool duplicate{};
+
+  void record(unsigned marker, std::span<const std::byte> bytes) {
+    auto save = [&](auto& field) {
+      if (!field.empty() || sos) duplicate = true;
+      else field = bytes;
+    };
+    const std::string_view payload{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+    if (marker == 0xc0 || marker == 0xc1 || marker == 0xc2) save(sof);
+    if (marker == 0xe1 && payload.starts_with(std::string_view{"Exif\0\0", 6})) save(exif);
+    if (marker != 0xe2) return;
+    if (payload.starts_with(std::string_view{"ICC_PROFILE\0", 12})) save(icc);
+    if (payload.starts_with(std::string_view{"MPF\0", 4})) save(mpf);
+    if (payload.starts_with("urn:iso:std:iso:ts:21496:-1")) save(iso);
+  }
+
+  bool xyb() const {
+    return icc.size() > 14 && icc[12] == std::byte{1} && icc[13] == std::byte{1} &&
+        awj::compat::ranges::equal(icc.subspan(14), jpeg_xyb::profile());
+  }
+};
+#endif
+
 struct JpegGainMapMarkers {
+#if AWJ_HAS_JPEGLI
+  std::array<JpegLayer, 2> layers{};
+#endif
   bool iso{}, legacy{}, mpf{}, extended{}, xmp_over_budget{};
   std::size_t xmp_bytes{};
   std::vector<JpegXmpSegment> xmp_segments;
@@ -683,6 +719,9 @@ JpegGainMapMarkers jpeg_gain_map_markers(std::span<const std::byte> bytes) {
     if (between_images) {
       while (pos + 1 < bytes.size() && (bytes[pos] != std::byte{0xff} || bytes[pos + 1] != std::byte{0xd8})) ++pos;
       if (pos + 1 == bytes.size()) break;
+#if AWJ_HAS_JPEGLI
+      if (image_index == 0) found.layers[1].start = pos;
+#endif
       pos += 2; between_images = false; ++image_index;
       continue;
     }
@@ -700,12 +739,24 @@ JpegGainMapMarkers jpeg_gain_map_markers(std::span<const std::byte> bytes) {
     while (pos < bytes.size() && bytes[pos] == std::byte{0xff}) ++pos;
     if (pos == bytes.size()) break;
     const auto marker = std::to_integer<unsigned>(bytes[pos++]);
+#if AWJ_HAS_JPEGLI
+    if (image_index < found.layers.size()) {
+      auto& layer = found.layers[image_index];
+      if (!layer.header_end && (marker < 0xe0 || marker > 0xef)) layer.header_end = pos - 2;
+      if (marker == 0xd9) layer.end = pos;
+      if (marker == 0xda && !layer.sos) layer.sos = pos - 2;
+    }
+#endif
     if (marker == 0xd9) { between_images = true; continue; }
     if (marker == 0xd8) { ++image_index; continue; }
     if (marker == 1 || (marker >= 0xd0 && marker <= 0xd7)) continue;
     if (pos + 2 > bytes.size()) break;
     const auto length = (std::to_integer<unsigned>(bytes[pos]) << 8) | std::to_integer<unsigned>(bytes[pos + 1]);
     if (length < 2 || length > bytes.size() - pos) break;
+#if AWJ_HAS_JPEGLI
+    if (image_index < found.layers.size())
+      found.layers[image_index].record(marker, bytes.subspan(pos + 2, length - 2));
+#endif
     if (marker >= 0xe0 && marker <= 0xef) inspect_jpeg_app(marker, bytes.subspan(pos + 2, length - 2), found,image_index,true);
     pos += length;
     if (marker == 0xda) {
@@ -1139,13 +1190,29 @@ awj::compat::expected<IsoGainMapPtr, std::string> compute_iso_gain_map(
 namespace gain_map_detail {
 
 using Decoder = std::unique_ptr<uhdr_codec_private_t, decltype(&uhdr_release_decoder)>;
+#if AWJ_HAS_JPEGLI
+struct XybPair {
+  std::vector<std::byte> base, gain, exif;
+  uhdr_gainmap_metadata_t metadata{};
+  uhdr_color_gamut_t gain_gamut{UHDR_CG_UNSPECIFIED};
+};
+#endif
 struct ProbedJpeg {
   Decoder decoder{nullptr, &uhdr_release_decoder};
   ImageDimensions dimensions;
   Decoder sdr_decoder{nullptr, &uhdr_release_decoder};
   GainMapDecodeMode mode{GainMapDecodeMode::hdr_only};
   float hdr_headroom_log2{};
+#if AWJ_HAS_JPEGLI
+  std::unique_ptr<XybPair> xyb;
+#endif
 };
+
+#if AWJ_HAS_JPEGLI
+awj::compat::expected<ProbedJpeg, std::string> probe_xyb(
+    std::span<const std::byte> bytes, const JpegGainMapMarkers& markers, GainMapDecodeMode mode);
+awj::compat::expected<ImageDecodeResult, std::string> decode_xyb(ProbedJpeg& descriptor, awj::compat::stop_token stop);
+#endif
 
 // The same gate is used for file, memory and direct-codec entry points. MPF
 // alone is ordinary MPO; legacy HDR is a terminal error, never not-my-format.
@@ -1160,6 +1227,13 @@ awj::compat::expected<std::optional<ProbedJpeg>, std::string> probe_jpeg(
     return std::optional<ProbedJpeg>{};
   }
   if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+#if AWJ_HAS_JPEGLI
+  if (markers.layers[0].xyb()) {
+    auto xyb = probe_xyb(bytes, markers, mode);
+    if (!xyb) return awj::compat::unexpected{xyb.error()};
+    return std::optional<ProbedJpeg>{std::move(*xyb)};
+  }
+#endif
   uhdr_compressed_image_t input{.data = const_cast<std::byte*>(bytes.data()), .data_sz = bytes.size(),
       .capacity = bytes.size(), .cg = UHDR_CG_UNSPECIFIED,
       .ct = UHDR_CT_UNSPECIFIED, .range = UHDR_CR_UNSPECIFIED};
@@ -1205,7 +1279,7 @@ awj::compat::expected<std::optional<ProbedJpeg>, std::string> probe_jpeg(
       .sdr_decoder = std::move(secondary), .mode = mode, .hdr_headroom_log2 = hdr_headroom}};
 }
 
-// uhdr_dec_set_image owns a compressed copy; release our read buffer after probe.
+// Both the XYB pair and uhdr_dec_set_image own compressed copies after probe.
 awj::compat::expected<std::optional<ProbedJpeg>, std::string> probe_jpeg(
     const fs::path& path, awj::compat::stop_token stop,
     GainMapDecodeMode mode = GainMapDecodeMode::hdr_only) {
@@ -1225,9 +1299,17 @@ awj::compat::expected<std::optional<ImageDimensions>, std::string> oriented_dime
   if (!probed) return awj::compat::unexpected{probed.error()};
   if (!*probed) return std::optional<ImageDimensions>{};
   auto dimensions = (**probed).dimensions;
-  if (auto* exif = uhdr_dec_get_exif((**probed).decoder.get()); exif && exif->data && exif->data_sz) {
-    auto* begin = static_cast<const std::uint8_t*>(exif->data);
-    auto size = exif->data_sz;
+  std::span<const std::byte> exif_bytes;
+#if AWJ_HAS_JPEGLI
+  if ((**probed).xyb) exif_bytes = (**probed).xyb->exif;
+#endif
+  if ((**probed).decoder) {
+    if (auto* exif = uhdr_dec_get_exif((**probed).decoder.get()); exif && exif->data)
+      exif_bytes = {static_cast<const std::byte*>(exif->data), exif->data_sz};
+  }
+  if (!exif_bytes.empty()) {
+    auto* begin = reinterpret_cast<const std::uint8_t*>(exif_bytes.data());
+    auto size = exif_bytes.size();
     if (size >= 6 && std::memcmp(begin, "Exif\0\0", 6) == 0) { begin += 6; size -= 6; }
     std::size_t offset{};
     if (avifGetExifOrientationOffset(begin, size, &offset) == AVIF_RESULT_OK && offset < size) {
@@ -1246,6 +1328,13 @@ awj::compat::expected<std::optional<ImageDecodeResult>, std::string> decode_prob
   const auto previous_threads = awjUhdrThreadLimit(static_cast<unsigned int>(std::max(1, decode_threads)));
   struct ThreadBudget { unsigned int previous; ~ThreadBudget() { awjUhdrThreadLimit(previous); } } thread_budget{previous_threads};
   auto& descriptor = **probed;
+#if AWJ_HAS_JPEGLI
+  if (descriptor.xyb) {
+    auto decoded = decode_xyb(descriptor, stop);
+    if (!decoded) return awj::compat::unexpected{decoded.error()};
+    return std::optional<ImageDecodeResult>{std::move(*decoded)};
+  }
+#endif
   auto& decoder = descriptor.decoder;
   const auto dimensions = descriptor.dimensions;
   const bool sdr = descriptor.mode == GainMapDecodeMode::sdr_only;

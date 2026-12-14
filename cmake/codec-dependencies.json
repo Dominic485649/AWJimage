@@ -1,8 +1,8 @@
 {
-  "awj_version": "1.4.0",
+  "awj_version": "1.5.0",
   "selected_at": "2026-12-08",
-  "reviewed_at": "2026-12-08",
-  "review_scope": "复核 AWJ 1.4.0 的公开稳定发行、vcpkg 基线和本地补丁，将 AOM 固定到本次核对的官方 main 提交。",
+  "reviewed_at": "2026-12-14",
+  "review_scope": "AWJ 1.5.0 沿用已验证的编解码器、AOM 提交和 vcpkg 基线。复核本地补丁摘要，保留 2026-12-08 选定的依赖版本。",
   "policy": "Select latest stable upstream releases when preparing each AWJ version. Pin AOM to the official main commit selected for this AWJ version. Verify downloaded source archives and local patches by hash. Builds use immutable source pins.",
   "vcpkg_baseline": "085a2c3559229d0f0828d8eabc5d8acecefef2ba",
   "libultrahdr": {

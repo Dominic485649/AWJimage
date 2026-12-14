@@ -19,6 +19,7 @@ module;
 #include <vector>
 
 #include <avif/avif.h>
+#include <lcms2.h>
 #include <avif/internal.h>
 #include <libplacebo/colorspace.h>
 #include "hdr_cost.h"
@@ -767,7 +768,9 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
       const auto view = pixel_detail::description(output);
       if (!avifGetYUVColorSpaceInfo(&view, &target)) return awj::compat::unexpected{"目标 YUV 色彩矩阵不受支持。"};
     }
-    if (!mapping->enabled && !source.geometry && source.pixel_format == PixelFormat::rgba && yuv &&
+    const bool neutral = request.format == PixelFormat::yuv420 &&
+        (source.pixel_format == PixelFormat::gray || (source.source_info && source.source_info->pixel_format == PixelFormat::gray));
+    if (!neutral && !mapping->enabled && !source.geometry && source.pixel_format == PixelFormat::rgba && yuv &&
         source.sample_representation == SampleRepresentation::unorm) {
       auto view = yuv_plane_view(output);
       if (!view) return awj::compat::unexpected{view.error()};
@@ -830,7 +833,7 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
                 else if (c == 0) value = (pixel_detail::sample(source, 0, x, y) - reader.color.biasY) /
                     reader.color.rangeY * target.rangeY + target.biasY;
                 else {
-                  if (source.pixel_format == PixelFormat::gray) value = reader.color.biasUV;
+                  if (neutral || source.pixel_format == PixelFormat::gray) value = reader.color.biasUV;
                   else if (source.pixel_format == output.pixel_format) value = pixel_detail::sample(source, c, x, y);
                   else {
                     std::size_t count{};
@@ -896,8 +899,8 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
             }
             if (yuv && request.format != PixelFormat::gray) {
               const float bias = request.matrix_coefficients == 0 ? 0 : target.biasUV;
-              pixel_detail::write_sample(output, 1, bx / factors[0], by / factors[1], sum_u / count * target.rangeUV + bias);
-              pixel_detail::write_sample(output, 2, bx / factors[0], by / factors[1], sum_v / count * target.rangeUV + bias);
+              pixel_detail::write_sample(output, 1, bx / factors[0], by / factors[1], neutral ? target.biasUV : sum_u / count * target.rangeUV + bias);
+              pixel_detail::write_sample(output, 2, bx / factors[0], by / factors[1], neutral ? target.biasUV : sum_v / count * target.rangeUV + bias);
             }
           }
           return {};
@@ -907,5 +910,7 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
   } catch (const std::bad_alloc&) { return awj::compat::unexpected{"像素转换内存不足。"}; }
     catch (const std::length_error&) { return awj::compat::unexpected{"像素转换尺寸超过限制。"}; }
 }
+
+#include "scrgb.inc"
 
 } // namespace awj

@@ -1,12 +1,12 @@
-# 发布与本地版本交付
+# 构建发布包
 
-## 用户审查与工作顺序
+[项目首页](../README.md) · [构建环境](../CONTRIBUTING.md) · [更新安全](update-security.md) · [English](release.en.md)
 
-项目规范以 [CLAUDE.md](../CLAUDE.md) 为准。每个新版本默认先完成开启优化的 MSVC Windows 软件构建，交付 `bin/<VERSION>/` 供用户实际审查；用户明确确认可用后，再准备本版本 Linux 产物、相关 SDK 和 Release 文案。用户不负责 Linux 软件审查，但正式发布仍须提供该版本要求的 Linux 产物。
+## 候选与正式发布
 
-发布需要两个独立的用户确认：**Windows 软件可用**，以及**明确同意本次 Release 文案**。实施计划批准、自动验收或过去版本的批准不能代替；文案批准且技术门禁全部通过后，才正式发布并更新签名入口。
+先用带优化的 Windows x64 版本检查实际使用体验，再核对本版中英文发布说明和下载列表。这两项都要由发布负责人明确确认。Linux 与 SDK 的构建验证可提前进行。候选包只供本地审查，正式发布需要同一份干净的源码、匹配版本的标签和完整的验证结果。
 
-上述构建顺序可调整：为验证 Linux 能否正确使用，可以提前构建；SDK 专项更新可以提前构建并由 AI 验收 SDK，必要的跨平台验证和文案准备也可前置，不必等待 Windows 审查。调整顺序不自动取消两次用户审查或现有技术门禁。
+更新版本时同步检查 `VERSION`、应用和 SDK 的 `vcpkg.json`、`cmake/codec-dependencies.json`，并在两份更新日志顶部写入同版本、同日期的条目。应用内更新日志和签名清单会读取这些条目。
 
 ## 版本目录约定
 
@@ -54,7 +54,7 @@ Windows 应用与 SDK 均使用真正的 MSVC `cl.exe`，不以 clang-cl 或 MSV
 
 #### HMOS 长期跨构建发行（1.3.5 起）
 
-2026-11-11 用户明确决定：后续 HMOS 发行不再以真机校验为前置条件。版本 ≥ 1.3.5 且精确 profile 为 `hmos-arm64-api26-clang23` 时，正式 SDK 入口自动选择 `cross-build`，不再逐版本申请预览白名单；Windows/Linux 仍为 `target-verified`。
+HMOS 使用 `hmos-arm64-api26-clang23` 交叉构建，状态为 `cross-build`。Windows 和 Linux 保留 `target-verified`，需要实际执行验证。
 
 - 保留干净精确 tag、真实 Clang23/Native26、有效 Release/IPO 配置、原静态运行库、完整五编码器、七个实际目标可执行程序和三个归档回解消费者的交叉链接、精确 C 导出、完整许可、成员白名单及归档往返摘要。
 - 新 HMOS 角色保持 `sdk:hmos-arm64-api26`，回执使用 `mode=formal`、`status=cross-linked`、`validation_tier=cross-build`；目标执行和 loader 均明确为 `not-run`。`passed` 的构建/链接/归档检查不表示设备运行通过。

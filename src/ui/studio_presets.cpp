@@ -68,7 +68,7 @@ void initialize_ui_defaults(AwjStudio& app, UiState& state) {
   app.set_jxl_quality_default(to_shared(
       text_from_int(awj::default_quality_for(awj::OutputFormat::jxl))));
   app.set_jpegli_quality_default(to_shared(
-      text_from_int(awj::default_quality_for(awj::OutputFormat::jpgli))));
+      text_from_int(awj::default_quality_for(awj::OutputFormat::jpg))));
   app.set_png_quality_default(to_shared(
       text_from_int(awj::default_quality_for(awj::OutputFormat::png))));
   app.set_webp_bit_depth_default(
@@ -98,7 +98,7 @@ void initialize_ui_defaults(AwjStudio& app, UiState& state) {
       awj::encoding_defaults::default_jpegli_progressive_level);
   app.set_jpegli_optimize_huffman(
       awj::encoding_defaults::default_jpegli_optimize_huffman);
-  app.set_jpegli_xyb(awj::encoding_defaults::default_jpegli_xyb);
+  app.set_gainmap_index(1);
   app.set_jxl_jpeg_lossless(true);
   app.set_alpha_policy_index(1);
   app.set_quality_follows_format(true);
@@ -180,13 +180,13 @@ awj::compat::expected<awj::AppConfig, std::string> config_from_parameter_params(
       .bit_depth_text = params.bit_depth_text,
       .speed_text = params.speed_text,
       .avif_encoder_index = params.avif_encoder_index,
-      .avif_color_representation_index =
-          params.avif_color_representation_index,
+      .color_representation_index =
+          params.color_representation_index,
       .chroma_index = params.chroma_index,
       .alpha_policy_index = params.alpha_policy_index,
       .jpegli_progressive_index = params.jpegli_progressive_index,
       .jpegli_optimize_huffman = params.jpegli_optimize_huffman,
-      .jpegli_xyb = params.jpegli_xyb,
+      .gainmap_index = params.gainmap_index,
       .jxl_jpeg_lossless = params.jxl_jpeg_lossless,
       .size_limit_index = params.size_limit_index,
       .max_width_text = params.max_width_text,
@@ -234,18 +234,6 @@ int chroma_index_from_mode(awj::ChromaMode mode) noexcept {
   }
 }
 
-int avif_color_representation_index_from_mode(
-    awj::AvifColorRepresentation mode) noexcept {
-  switch (mode) {
-    case awj::AvifColorRepresentation::source:
-      return 1;
-    case awj::AvifColorRepresentation::rgb_identity:
-      return 2;
-    case awj::AvifColorRepresentation::yuv:
-    default:
-      return 0;
-  }
-}
 
 int alpha_policy_index_from_mode(awj::AlphaModePolicy mode) noexcept {
   switch (mode) {
@@ -275,14 +263,13 @@ ParameterFormatParams parameter_params_from_config(const awj::AppConfig& config)
         config.speed.value_or(awj::default_speed_for(format)));
   }
   params.avif_encoder_index = avif_encoder_index_from_mode(config.avif_encoder);
-  params.avif_color_representation_index =
-      avif_color_representation_index_from_mode(
-          config.avif_color_representation);
+  params.color_representation_index =
+      awj::color_index(config.output_format, config.color_representation);
   params.chroma_index = chroma_index_from_mode(config.chroma_mode);
   params.alpha_policy_index = alpha_policy_index_from_mode(config.alpha_policy);
   params.jpegli_progressive_index = config.jpegli_progressive_level;
   params.jpegli_optimize_huffman = config.jpegli_optimize_huffman;
-  params.jpegli_xyb = config.jpegli_xyb;
+  params.gainmap_index = static_cast<int>(config.gain_map);
   params.jxl_jpeg_lossless = config.jxl_jpeg_lossless;
   params.threads_text = config.max_jobs == awj::default_max_jobs()
                             ? std::string{}

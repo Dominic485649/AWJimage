@@ -14,9 +14,9 @@
 
 namespace awj::studio {
 
-// 五种格式在配置键里的前缀顺序（avif/webp/jxl/jpgli/png）。
+// 五种格式在配置键里的前缀顺序（avif/webp/jxl/jpg/png）。
 inline constexpr std::array<std::string_view, 5> menu_config_prefixes{
-    "avif", "webp", "jxl", "jpgli", "png"};
+    "avif", "webp", "jxl", "jpg", "png"};
 
 std::string menu_config_key(std::string_view prefix, std::string_view name);
 

@@ -4,8 +4,10 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 import awj.decoder_registry;
+import awj.large_image_plan;
 import awj.heif_codec;
 
 namespace {
@@ -18,6 +20,13 @@ int fail(const char* message) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string_view(argv[1]) == "--inspect-gainmap") {
+    auto dimensions = awj::probe_image_dimensions_for_path(argv[2], {.allow_wic_fallback = false});
+    if (!dimensions) return fail(dimensions.error().c_str());
+    std::cout << dimensions->width << ' ' << dimensions->height << ' '
+              << dimensions->gain_map_width << ' ' << dimensions->gain_map_height << '\n';
+    return 0;
+  }
   std::array<std::uint8_t, 26> exif{0x49, 0x49, 42, 0, 8, 0, 0, 0,
       1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0};
   awj::heif_detail::normalize_exif_orientation(std::as_writable_bytes(std::span{exif}));

@@ -122,11 +122,11 @@ void priority_and_migration_checks(const fs::path& directory) {
     args.insert(args.begin(), {L"--preset-file", path.wstring()});
     return awj::parse_arguments_with_user_preset(args);
   };
-  preset.cli_args_low_priority = {"--quality", "30", "--timeout-encode", "7", "--strip"};
-  preset.cli_args_high_priority = {"--quality", "90", "--timeout-encode", "11",
-      "--avif-progressive", "--avif-animation-tune", "psnr", "--avif-animation-keyframe", "12"};
+  preset.cli_args_low_priority = {"--quality", "30", "--timeout", "7", "--strip"};
+  preset.cli_args_high_priority = {"--quality", "90", "--timeout", "11",
+      "--avif-progressive", "--animation-tune", "psnr", "--keyframe", "12"};
   require(awj::save_user_preset(preset, true));
-  auto resolved = require(cli({L"-q", L"80", L"--timeout-encode", L"9"}));
+  auto resolved = require(cli({L"-q", L"80", L"--timeout", L"9"}));
   check(resolved.config.quality == 90 && resolved.config.encode_timeout_minutes == 11 &&
         resolved.config.strip_metadata && resolved.config.avif_layers.automatic &&
         resolved.config.avif_animation_tune == awj::AvifAnimationTune::psnr &&
@@ -156,7 +156,7 @@ void priority_and_migration_checks(const fs::path& directory) {
   resolved = require(cli());
   check(resolved.config.quality == 65 && resolved.config.encode_timeout_minutes == 7,
         "formats 没有覆盖低层，或低层 CLI-only 参数未生效");
-  resolved = require(cli({L"--quality", L"80", L"--timeout-encode", L"9", L"--keep-metadata"}));
+  resolved = require(cli({L"--quality", L"80", L"--timeout", L"9", L"--keep-metadata"}));
   check(resolved.config.quality == 80 && resolved.config.encode_timeout_minutes == 9 &&
         !resolved.config.strip_metadata, "显式 CLI 没有覆盖 formats 或低层参数");
   effective = require(awj::resolve_user_preset_ui_config(preset, ui));
@@ -171,9 +171,9 @@ void priority_and_migration_checks(const fs::path& directory) {
   check(effective.output_format == awj::OutputFormat::webp && effective.quality == 55 &&
         effective.bit_depth == 8, "UI 跨格式覆盖残留了原格式参数");
   preset.cli_args_low_priority = {"--avif-layers", "2", "--avif-layer-scale", "1:1/2",
-      "--image-size-limit", "fixed", "--max-width", "512", "--cpu-affinity", "0-3"};
-  preset.cli_args_high_priority = {"--avif-layer-scale", "1:1/3", "--image-size-limit", "fixed",
-      "--scale-percent", "75.125", "--cpu-affinity", "0-1"};
+      "--resize", "fixed", "--width", "512", "--cpu-affinity", "0-3"};
+  preset.cli_args_high_priority = {"--avif-layer-scale", "1:1/3", "--resize", "fixed",
+      "--scale", "75.125", "--cpu-affinity", "0-1"};
   require(awj::save_user_preset(preset, true));
   resolved = require(cli({L"--avif-layer-quality", L"1:15", L"--threads", L"auto"}));
   check(resolved.config.avif_layers.count == 2 && resolved.config.avif_layers.layers[0].scale == std::pair{1u, 3u} &&
@@ -190,7 +190,7 @@ void priority_and_migration_checks(const fs::path& directory) {
   require(awj::save_user_preset(preset, true));
   check(!require(cli()).config.avif_layers.enabled(), "高层无法关闭低层渐进设置");
   for (const auto& invalid : std::vector<std::vector<std::string>>{
-           {"--max-width", "100", "--width", "200"}, {"--quality"}, {"--unknown-option"},
+           {"--width", "100", "--width", "200"}, {"--quality"}, {"--unknown-option"},
            {"--preset", "recursive"}, {"--preset-file", "other.jsonc"}, {"--help"}, {"--version"},
            {"--shell-convert"}, {"--studio-queue-manifest", "untrusted"},
            {"--avif-layers", "2", "--avif-layer-scale", "1:1/2", "--avif-layer-size", "1:32x32"},
@@ -203,12 +203,12 @@ void priority_and_migration_checks(const fs::path& directory) {
   }
   preset.cli_args_high_priority = {"--input", "other.png"};
   check(!awj::resolve_user_preset_ui_config(preset, ui), "预设输入替换了已经建立的 UI 队列");
-  preset.cli_args_high_priority = {"--jpeg-hdr", "sdr"};
+  preset.cli_args_high_priority = {"--gainmap", "off"};
   preset.cli_args_low_priority.clear();
   require(awj::save_user_preset(preset, true));
   auto jpeg = require(cli({L"--format", L"jpg"}));
   auto jpeg_worker = require(awj::parse_arguments(awj::conversion_arguments_from_config(jpeg.config)));
-  check(jpeg.config.jpeg_hdr == awj::JpegHdrMode::sdr && jpeg_worker.config.jpeg_hdr == jpeg.config.jpeg_hdr,
+  check(jpeg.config.gain_map == awj::GainMapMode::off && jpeg_worker.config.gain_map == jpeg.config.gain_map,
         "JPEG HDR CLI-only 参数未传递到 worker");
   require(awj::delete_user_preset(preset));
 
@@ -228,15 +228,13 @@ void priority_and_migration_checks(const fs::path& directory) {
   document = nlohmann::ordered_json::parse(normalized, nullptr, true, true);
   check(migrated.name == "automatic migration" && migrated.formats[0].quality == 71 &&
         migrated.cli_args_high_priority.empty() && !require(awj::resolve_user_preset_ui_config(migrated, ui)).delete_source &&
-        document["schema"] == 1 && document.contains("shell_menu") && document["formats"].size() == 5 &&
-        !document.contains("obsolete") && !document["formats"].contains("future_format") &&
-        !document["formats"]["avif"].contains("future_option") &&
-        !document["formats"]["avif"]["size_limit"].contains("old") &&
+        document["schema"] == 1 && document.contains("shell_menu") && document["formats"].size() == 6 &&
+        document["obsolete"]["future"][1]["nested"] == true && document["formats"]["future_format"]["quality"] == 2 &&
+        document["formats"]["avif"]["future_option"]["x"] == "*/" &&
+        document["formats"]["avif"]["size_limit"]["old"] == 42 &&
         normalized.find("保留原块注释") != std::string::npos &&
-        normalized.find("兼容保留（不读取）：$[\"formats\"][\"avif\"][\"size_limit\"][\"old\"]") != std::string::npos &&
-        normalized.find("future_format") != std::string::npos &&
         migrated.description == "https://example.test/a/*literal*/?x=//b",
-        "自动迁移未补齐缺项、注释多余字段，或误读取了注释/字符串");
+        "自动迁移未补齐缺项、保留扩展字段，或误读取了注释/字符串");
   (void)require(awj::load_user_preset_file(legacy));
   check(read_preset(legacy) == normalized, "重复加载预设不幂等");
   migrated.description = "UI 编辑后仍保留原注释";
@@ -369,7 +367,7 @@ int main() try {
         !awj::save_user_preset(invalid_chroma_preset, true),
         "explicit JPG 400 preset was silently normalized instead of rejected");
   check(!awj::parse_arguments_with_user_preset({L"--preset", L"重命名 测试",
-            L"--format", L"jpgli", L"--chroma", L"400"}),
+            L"--format", L"jpg", L"--chroma", L"400"}),
         "explicit JPG 400 override on a saved preset was accepted");
   const auto gray_cli = require(awj::parse_arguments_with_user_preset({L"--preset",
       L"重命名 测试", L"--format", L"avif"}));
@@ -470,6 +468,7 @@ int main() try {
   {
     std::ofstream legacy(legacy_path);
     legacy << R"({"schema":1,"name":"legacy optional","description":"", "unknown":{"future":true},
+      "cli_args_low_priority":["--jpeg-hdr","sdr","--quality","81","--obsolete","a","b","--jpeg-xyb","--log"],
       "formats":{"avif":{"speed":[6],"bit_depth":[10],"visual_quality":[null]}}})";
   }
   auto migrated = require(awj::load_user_preset_file(legacy_path));
@@ -478,11 +477,13 @@ int main() try {
   require(awj::save_user_preset(migrated, true));
   const auto normalized = read(legacy_path);
   const auto document = nlohmann::json::parse(normalized, nullptr, true, true);
-  check(!document.contains("unknown") && normalized.find("\"future\": true") != std::string::npos &&
+  check(document["unknown"]["future"] == true && normalized.find("\"future\": true") != std::string::npos &&
         document["formats"]["avif"]["speed"] == 6 && document["formats"]["avif"]["bit_depth"] == 10 &&
         document["formats"]["avif"]["visual_quality"].is_null(),
-        "旧预设迁移没有归一可选字段或将未知字段保留为注释");
+        "旧预设迁移没有归一可选字段或保留扩展字段");
   require(awj::save_user_preset(require(awj::load_user_preset_file(legacy_path)), true));
+  check(migrated.cli_args_low_priority == std::vector<std::string>{"--quality", "81", "--log"},
+        "Obsolete flags or detached values survived migration");
   check(read(legacy_path) == normalized, "preset migration is not idempotent");
   require(awj::delete_user_preset(migrated));
   for (const auto* invalid : {"[]", "[6,7]", "[true]", "true"}) {
@@ -495,7 +496,7 @@ int main() try {
           "invalid migration changed the source file or was accepted");
     fs::remove(legacy_path);
   }
-  for (const auto* format : {"avif", "jpgli"}) {
+  for (const auto* format : {"avif", "jpg"}) {
     std::ofstream file(legacy_path);
     file << "{\"schema\":1,\"name\":\"explicit chroma\",\"description\":\"\",\"formats\":{\""
          << format << "\":{\"chroma\":\"4:0:0\"}}}";

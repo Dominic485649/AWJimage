@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.0 - 2026-12-14
+
+### HDR images
+
+- Fixed a failure when saving HDR images as JPG with XYB enabled. AWJ now embeds the XYB ICC profile and recognizes it when you reopen the file.
+- Choose a gain map with 1/16 of the main image's pixel count (the default), 1/4, or the full resolution. For a single HDR input, JPG gets an SDR base and a gain map. AVIF and JXL keep a single HDR image by default.
+- With gain maps off, JPG uses the original SDR rendition when available. AVIF and JXL prefer HDR.
+
+### Settings
+
+- Choose YUV or XYB for JPG and XYB or RGB(A) for JXL under Color representation, or follow the source. The bit depth list shows only the choices available for the format.
+- Quality and visual quality take positive integers. A value of 1 now stays at 1. Values above 100 are capped at 100. Inline hints explain defaults and when to change them.
+- The desktop app and CLI follow the system language by default, using Chinese on Chinese systems and English elsewhere.
+
+### Command line and presets
+
+- Use `-h` for common options and `--help-all` for the full reference and examples. Pipe a single scRGB frame in or out as linear RGBA FP16.
+- **Check scripts and back up presets before upgrading.** Use `--color`, `--chroma` and `--gainmap` for color, subsampling and gain maps. Removed options now fail on the command line. Loading an old preset drops unrecognized arguments and their values.
+- New logs and CSV reports use UTF-8 without a BOM. AWJ still recognizes reports from earlier versions.
+
 ## 1.4.0 - 2026-12-08
 
 ### Interface

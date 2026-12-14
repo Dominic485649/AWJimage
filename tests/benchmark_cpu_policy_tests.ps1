@@ -3,12 +3,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '../scripts/benchmark-cpu-policy.psm1') -Force
 
-if (-not (Test-AwjBenchmarkLegacyCpuControl -HelpText "  --no-visual-quality-gpu    固定 CPU`n")) {
-    throw '未识别旧版明确提供的 CPU 控制开关。'
-}
-foreach ($help in @('', '  --visual-quality <1-100> 使用 CPU', '旧参数 --no-visual-quality-gpu 已删除')) {
-    if (Test-AwjBenchmarkLegacyCpuControl -HelpText $help) { throw '错误识别了新版或仅在说明中的旧开关。' }
-}
 Assert-AwjBenchmarkCpuRows -Rows @([pscustomobject]@{status='ok'; visual_score='95'})
 Assert-AwjBenchmarkCpuRows -Rows @([pscustomobject]@{
     visual_quality_gpu_requested='false'; visual_quality_gpu_used='false'; visual_quality_gpu_path='cpu-disabled'

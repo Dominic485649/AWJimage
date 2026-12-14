@@ -278,7 +278,8 @@ ImageSourceInfo source_info_from_basic_info(const JxlBasicInfo& info) {
   const int bit_depth = bit_depth_from_basic_info(info);
   return ImageSourceInfo{.pixel_format = pixel_format_from_basic_info(info),
                           .bit_depth = bit_depth,
-                          .color_metadata_source = bit_depth > 8 ? "jxl-high-bit-depth" : ""};
+                          .color_metadata_source = bit_depth > 8 ? "jxl-high-bit-depth" : "",
+                          .source_xyb = !info.uses_original_profile};
 }
 
 void apply_encoded_color_profile(ImageSourceInfo& source, const JxlColorEncoding& color) {
@@ -1717,7 +1718,7 @@ class JXLImageEncoder final : public ImageEncoder {
                              .max_quality = 100,
                              .min_speed = 0,
                              .max_speed = 10,
-                             .bit_depths = {8, 10, 12, 16}};
+                             .bit_depths = {8, 10, 12, 14, 16}};
   }
 
   awj::compat::expected<NativeEncodeResult, std::string> encode_jpeg_bitstream(
@@ -1827,10 +1828,10 @@ class JXLImageEncoder final : public ImageEncoder {
       awj::compat::stop_token stop_token, unsigned gain_map_depth, EncodeTimingDiagnostics& timing) const {
     if (gain_map_depth != 0 || !settings.gain_map_alternative)
       return awj::compat::unexpected{jxl_detail::gain_map_error("禁止递归编码嵌套 Gain Map。")};
-    // Full-resolution gain samples avoid introducing a second spatial
-    // downsampling loss in addition to the explicitly quantized 8-bit map.
+    const auto divisor = gain_map_divisor(settings.gain_map);
     auto metadata = compute_iso_gain_map(image, *settings.gain_map_alternative,
-        static_cast<std::uint32_t>(image.width), static_cast<std::uint32_t>(image.height), 8,
+        std::max(1u, static_cast<std::uint32_t>(image.width / divisor)),
+        std::max(1u, static_cast<std::uint32_t>(image.height / divisor)), 8,
         stop_token, settings.resources, &timing);
     if (!metadata) return awj::compat::unexpected{jxl_detail::gain_map_error(metadata.error())};
     const auto& gain = **metadata;
@@ -1896,8 +1897,8 @@ class JXLImageEncoder final : public ImageEncoder {
     try {
       if (stop_token.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
       const int bit_depth = settings.bit_depth.value_or(jxl_auto_bit_depth(rendition_reference_depth(image)));
-      if (bit_depth != 8 && bit_depth != 10 && bit_depth != 12 && bit_depth != 16)
-        return awj::compat::unexpected{"JXL bit-depth 只支持 8、10、12 或 16。"};
+      if (bit_depth != 8 && bit_depth != 10 && bit_depth != 12 && bit_depth != 14 && bit_depth != 16)
+        return awj::compat::unexpected{"JXL depth 只支持 8、10、12、14 或 16。"};
       if (gain_map_depth > 1 || (gain_map_depth != 0 && settings.gain_map_alternative))
         return awj::compat::unexpected{jxl_detail::gain_map_error("辅助编码递归深度超过 1。")};
       if (settings.gain_map_alternative && settings.tone_map_to_sdr_pixels)
@@ -1961,7 +1962,9 @@ class JXLImageEncoder final : public ImageEncoder {
       }
 
       const bool keep_alpha = settings.applied_alpha == "kept";
-      const bool lossless = settings.visual_quality ? *settings.visual_quality >= 100 : settings.quality >= 100;
+      const bool maximum = settings.visual_quality ? *settings.visual_quality >= 100 : settings.quality >= 100;
+      const bool xyb = gain_map_depth == 0 && settings.color_representation == ColorRepresentation::xyb;
+      const bool lossless = maximum && !xyb;
       std::size_t encoder_input_size_hint = 0;
       JxlBasicInfo info{};
       JxlEncoderInitBasicInfo(&info);
@@ -1975,8 +1978,7 @@ class JXLImageEncoder final : public ImageEncoder {
         info.alpha_premultiplied =
             image.alpha_mode == AlphaMode::premultiplied ? JXL_TRUE : JXL_FALSE;
       }
-      // 主图有损编码使用 XYB；无损和增益数值图不做感知色彩变换。
-      info.uses_original_profile = lossless || gain_map_depth != 0 ? JXL_TRUE : JXL_FALSE;
+      info.uses_original_profile = xyb ? JXL_FALSE : JXL_TRUE;
 
       if (JxlEncoderSetBasicInfo(encoder.get(), &info) != JXL_ENC_SUCCESS) {
         return awj::compat::unexpected{"设置 JXL 基础信息失败。"};
@@ -2023,13 +2025,13 @@ class JXLImageEncoder final : public ImageEncoder {
       if (JxlEncoderSetFrameBitDepth(frame_settings, &input_bit_depth) != JXL_ENC_SUCCESS)
         return awj::compat::unexpected{"设置 JXL 输入像素位深标尺失败。"};
 
-      const int final_quality = lossless ? 100 : std::clamp(settings.quality, 1, 99);
+      const int final_quality = maximum ? 100 : std::clamp(settings.quality, 1, 99);
       if (lossless) {
         if (JxlEncoderSetFrameLossless(frame_settings, JXL_TRUE) != JXL_ENC_SUCCESS) {
           return awj::compat::unexpected{"设置 JXL lossless 失败。"};
         }
       } else {
-        const auto distance = JxlEncoderDistanceFromQuality(static_cast<float>(final_quality));
+        const auto distance = maximum ? 0.05f : JxlEncoderDistanceFromQuality(static_cast<float>(final_quality));
         if (JxlEncoderSetFrameDistance(frame_settings, distance) != JXL_ENC_SUCCESS) {
           return awj::compat::unexpected{"设置 JXL distance 失败。"};
         }
@@ -2132,8 +2134,8 @@ class JXLImageEncoder final : public ImageEncoder {
       if (gain_map_payload) {
         diagnostics.integration_mode = "jxl-iso21496-1-jhgm";
         diagnostics.rendition.gain_map_generated = true;
-        diagnostics.rendition.gain_map_width = static_cast<std::uint32_t>(image.width);
-        diagnostics.rendition.gain_map_height = static_cast<std::uint32_t>(image.height);
+        diagnostics.rendition.gain_map_width = std::max(1u, static_cast<std::uint32_t>(image.width / gain_map_divisor(settings.gain_map)));
+        diagnostics.rendition.gain_map_height = std::max(1u, static_cast<std::uint32_t>(image.height / gain_map_divisor(settings.gain_map)));
         diagnostics.rendition.gain_map_bit_depth = 8;
         diagnostics.timing.gain_map_compute_seconds = gain_map_timing.gain_map_compute_seconds;
         diagnostics.timing.gain_map_compute_workers = gain_map_timing.gain_map_compute_workers;

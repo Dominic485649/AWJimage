@@ -365,7 +365,7 @@ std::expected<void, std::string> invoke_and_decode(ContextMenu& menu, HMENU subm
   const auto status = menu.context->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&invoke));
   if (FAILED(status)) return std::unexpected{"IContextMenu::InvokeCommand failed: " + std::to_string(status)};
   const std::wstring extension = spec.append_png_suffix ? L".avif.png"
-      : spec.format == L"jpgli" ? L".jpg" : L"." + std::wstring{spec.format};
+      : spec.format == L"jpg" ? L".jpg" : L"." + std::wstring{spec.format};
   const auto deadline = GetTickCount64() + 45000;
   std::string last_failure = "output file not found";
   for (;;) {

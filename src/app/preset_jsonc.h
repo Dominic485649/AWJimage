@@ -63,36 +63,26 @@ inline Document parse(std::string raw) {
   return {std::move(active), std::move(raw), std::move(comments)};
 }
 
-inline void retain_unknown(const Json& original, const Json& known,
-                           const std::string& path,
-                           std::vector<std::string>& comments) {
+// Keep extension data active when regenerating known fields. Removed codec
+// switches and obsolete format keys are not extensions.
+inline void retain_extensions(const Json& original, Json& known, std::string_view parent = {}) {
   if (!original.is_object() || !known.is_object()) return;
   for (const auto& [key, value] : original.items()) {
-    const auto field_path = path + "[" + Json(key).dump() + "]";
-    if (known.contains(key)) {
-      retain_unknown(value, known.at(key), field_path, comments);
-      continue;
+    if (parent == "formats" && key == "jpgli") {
+      if (known.contains("jpg")) retain_extensions(value, known.at("jpg"), "jpg");
+    } else if (known.contains(key)) {
+      retain_extensions(value, known.at(key), key);
+    } else if (!((parent == "jpg" || parent == "avif" || parent == "jxl") &&
+                 (key == "jpegli_xyb" || key == "avif_color_representation"))) {
+      known[key] = value;
     }
-    std::string retained = "// 兼容保留（不读取）：" + field_path + "\n";
-    const auto text = Json{{key, value}}.dump(2);
-    std::size_t start = 0;
-    while (start < text.size()) {
-      const auto end = text.find('\n', start);
-      const auto length = (end == std::string::npos ? text.size() : end) - start;
-      retained += "// ";
-      retained.append(text, start, length);
-      retained += '\n';
-      start += length + 1;
-    }
-    comments.push_back(std::move(retained));
   }
 }
 
-inline std::string serialize(const Json& known, const Document* original = nullptr) {
-  // 没有结构或数值变化时不重排注释、不改变排版，也不触发写盘。
-  if (original && original->active == known) return original->raw;
+inline std::string serialize(Json known, const Document* original = nullptr) {
+  if (original) retain_extensions(original->active, known);
+  if (original && original->active == known && !original->raw.starts_with("\xEF\xBB\xBF")) return original->raw;
   auto comments = original ? original->comments : std::vector<std::string>{};
-  if (original) retain_unknown(original->active, known, "$", comments);
   std::string text;
   for (const auto& comment : comments) {
     text += comment;

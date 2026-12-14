@@ -113,7 +113,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $collisionStage '.awj-owned-stage.js
 $old=Join-Path $root 'bin/1.2.2'
 [void][IO.Directory]::CreateDirectory((Join-Path $old 'preset'))
 [IO.File]::WriteAllText((Join-Path $old 'AWJ.com'), 'old executable', [Text.UTF8Encoding]::new($false))
-[IO.File]::WriteAllText((Join-Path $old 'AWJ.jsonc'), '{"menu_jpgli_chroma_index":4}', [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $old 'AWJ.jsonc'), '{"menu_jpg_chroma_index":4}', [Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $old 'preset/custom.jsonc'), '{"name":"custom"}', [Text.UTF8Encoding]::new($false))
 $plan=New-AwjReleaseCleanupPlan -RepositoryRoot $root -Version '1.2.3'
 if ($plan.mode -ne 'non-destructive-plan' -or @($plan.candidates).Count -ne 1) { throw '只读清理计划错误。' }

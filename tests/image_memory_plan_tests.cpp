@@ -254,6 +254,21 @@ int main() {
   dims.source_bit_depth = 8; dims.source_has_alpha = true;
   dims.source_dynamic_range = awj::ImageDynamicRangeHint::sdr;
   dims.decoded_storage_bytes = dims.pixel_count * 4;
+  auto jpeg = cfg;
+  jpeg.output_format = awj::OutputFormat::jpg;
+  const auto plain = awj::estimated_regular_memory(dims, jpeg);
+  jpeg.color_representation = awj::ColorRepresentation::xyb;
+  const auto xyb = awj::estimated_regular_memory(dims, jpeg);
+  if (xyb.codec_workspace_bytes < dims.width * 6 * sizeof(float) ||
+      xyb.encode_bytes < plain.encode_bytes + xyb.codec_workspace_bytes)
+    return fail("JPEG XYB 未预约浮点扫描行。");
+  auto hdr_dims = dims;
+  hdr_dims.source_dynamic_range = awj::ImageDynamicRangeHint::hdr;
+  const auto paired = awj::estimated_regular_memory(hdr_dims, jpeg);
+  jpeg.color_representation = awj::ColorRepresentation::yuv;
+  if (paired.codec_workspace_bytes != xyb.codec_workspace_bytes ||
+      paired.encode_bytes < awj::estimated_regular_memory(hdr_dims, jpeg).encode_bytes + paired.codec_workspace_bytes)
+    return fail("HDR JPEG XYB 未预约浮点扫描行。");
   const auto probe = awj::estimated_regular_memory(dims, cfg, 1301294);
   if (probe.conversion_bytes != dims.pixel_count * 8 || probe.source_resident_bytes != dims.pixel_count * 4)
     return fail("RGBA8→AVIF10 的源图或真实目标平面计费不符。");

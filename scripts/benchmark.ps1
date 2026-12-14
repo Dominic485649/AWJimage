@@ -232,9 +232,9 @@ if ($ffmpegMode) {
     if ($BaselineExecutable -or $Scenario -ne 'default') { throw 'FFmpeg comparison requires default scenario and no AWJ baseline.' }
     $BaselineExecutable = $FfmpegExecutable
     $BaselineLabel = 'ffmpeg'
-    $ExtraArguments += @('--threads',"$FileConcurrency",'--memory-limit','8GiB')
+    $ExtraArguments += @('--threads',"$FileConcurrency",'--memory','8GiB')
     if ($FfmpegProfile -eq 'matched-sdr') { $ExtraArguments += @(
-        '--chroma','444','--bit-depth','10','--alpha','off','--strip',
+        '--chroma','444','--depth','10','--alpha','off','--strip',
         '--color-primaries','1','--transfer-characteristics','13','--matrix-coefficients','1','--color-range','1') }
 }
 if (-not $BaselineExecutable) { throw 'Provide FfmpegExecutable or BaselineExecutable.' }
@@ -259,16 +259,10 @@ $executables = @($BaselineExecutable,$AwjExecutable)
 $hashes = @($executables | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant() })
 $cpuPolicyModule = Join-Path $PSScriptRoot 'benchmark-cpu-policy.psm1'
 Import-Module $cpuPolicyModule -Force
-$legacyCpuControls = @($false, $false)
-if ($Scenario -eq 'cpu-search') {
-    for ($index = 0; $index -lt $executables.Count; ++$index) {
-        $legacyCpuControls[$index] = Get-AwjBenchmarkLegacyCpuControl -Executable $executables[$index]
-    }
-}
-$cpuPathPolicy = if ($Scenario -eq 'cpu-search') { 'legacy-aware-cpu-v1' } else { 'not-requested' }
+$cpuPathPolicy = if ($Scenario -eq 'cpu-search') { 'cpu-report-v2' } else { 'not-requested' }
 $metadata = [ordered]@{
-    baseline_label=$labels[0]; candidate_label=$labels[1]; baseline_disable_gpu=$legacyCpuControls[0]
-    candidate_disable_gpu=$legacyCpuControls[1]; cpu_path_policy=$cpuPathPolicy
+    baseline_label=$labels[0]; candidate_label=$labels[1]; baseline_disable_gpu=$false
+    candidate_disable_gpu=$false; cpu_path_policy=$cpuPathPolicy
     cpu_policy_sha256=(Get-FileHash -LiteralPath $cpuPolicyModule -Algorithm SHA256).Hash.ToLowerInvariant()
     scenario=$Scenario; inputs=$inputs.Count; corpus_sha256=$corpusHash; baseline=$hashes[0]; candidate=$hashes[1]
     extra_arguments=@($ExtraArguments)
@@ -288,8 +282,8 @@ if (Test-Path -LiteralPath $metaPath) {
     if ($previous.baseline -ne $hashes[0] -or $previous.candidate -ne $hashes[1] -or
         $previous.inputs -ne $inputs.Count -or $previous.scenario -ne $Scenario -or
         $previous.corpus_sha256 -ne $corpusHash -or $previous.baseline_label -ne $labels[0] -or
-        $previous.candidate_label -ne $labels[1] -or $previous.baseline_disable_gpu -ne $legacyCpuControls[0] -or
-        [bool]$previous.candidate_disable_gpu -ne $legacyCpuControls[1] -or
+        $previous.candidate_label -ne $labels[1] -or $previous.baseline_disable_gpu -ne $false -or
+        [bool]$previous.candidate_disable_gpu -ne $false -or
         ($Scenario -eq 'cpu-search' -and ($previous.cpu_path_policy -ne $cpuPathPolicy -or
             $previous.cpu_policy_sha256 -ne $metadata.cpu_policy_sha256)) -or
         [string]::Join([char]31, [string[]]@($previous.extra_arguments)) -ne [string]::Join([char]31, $ExtraArguments) -or
@@ -319,13 +313,9 @@ for ($iteration=0; $iteration -le $lastIteration; ++$iteration) {
         $output = Join-Path $ResultRoot "$iteration-$version"
         if (Test-Path -LiteralPath $output) { throw "Unrecorded output exists: $output; inspect it before restarting." }
         New-Item -ItemType Directory -Path $output | Out-Null
-        $arguments = @('--input',$InputRoot,'--output',$output,'--summary','--log','--format','avif','--quality','70','--speed','5')
+        $arguments = @('--input',$InputRoot,'--output',$output,'--log','--format','avif','--quality','70','--speed','5')
         if ($Scenario -ne 'default') { $arguments += @('--visual-quality','50') }
         $arguments += $ExtraArguments
-        # 只向仍明确支持旧开关的程序发送；新版不会收到已删除的 CLI 参数。
-        if ($Scenario -eq 'cpu-search' -and $legacyCpuControls[$versionIndex]) {
-            $arguments += '--no-visual-quality-gpu'
-        }
         Write-Host "$(Get-Date -Format HH:mm:ss) $Scenario iteration $iteration, $version, $($inputs.Count) images"
         $job = [AwjBenchmarkJob]::new()
         $child = $null

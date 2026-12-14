@@ -23,14 +23,17 @@ def main():
     for fmt in ("png", "avif"):
         target = output / fmt
         command = [str(binary), "-i", str(fixtures), "-o", str(target), "-f", fmt,
-                   "-q", "100" if fmt == "png" else "80", "-t", "2", "--summary", "--no-log"]
+                   "-q", "100" if fmt == "png" else "80", "-t", "2", "--log"]
         if fmt == "avif":
             command += ["--speed", "8"]
         if not args.verify_only:
             converted = subprocess.run(command, capture_output=True, timeout=120)
             (output / f"{fmt}.log").write_bytes(converted.stdout + converted.stderr)
             assert converted.returncode == 0, (fmt, converted.returncode)
-        with (target / "summary.csv").open(encoding="utf-8-sig", newline="") as source:
+        report = target / "log" / "summery.csv"
+        if args.verify_only and not report.exists():
+            report = target / "summary.csv"
+        with report.open(encoding="utf-8-sig", newline="") as source:
             rows = {row["input"]: row for row in csv.DictReader(source)}
         assert len(rows) == len(spec["cases"]), (fmt, len(rows))
         for case in spec["cases"]:

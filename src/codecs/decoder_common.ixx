@@ -129,7 +129,7 @@ awj::compat::expected<std::vector<std::byte>, std::string> read_file_bytes(
     }
     if (file_size > probe_file_read_limit) {
       return awj::compat::unexpected{awj::compat::format(
-          "尺寸探测工作集 {} 的整输入缓冲超过预检预约，未分配输入缓冲区。", codec_name)};
+          "[PROBE_MEMORY] 尺寸探测工作集 {} 的整输入缓冲超过预检预约，未分配输入缓冲区。", codec_name)};
     }
     if (file_size > SIZE_MAX ||
         file_size > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max())) {

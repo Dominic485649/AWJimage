@@ -21,6 +21,8 @@ module;
 #include <ultrahdr/ultrahdrcommon.h>
 #include <ultrahdr/gainmapmath.h>
 #include <ultrahdr/icc.h>
+#include <ultrahdr/gainmapmetadata.h>
+#include <ultrahdr/multipictureformat.h>
 #include <avif/internal.h>
 #include <libplacebo/colorspace.h>
 #include "uhdr_thread_adapter.h"
@@ -30,6 +32,7 @@ export module awj.jpeg_hdr_codec;
 import awj.config;
 import awj.codec;
 import awj.encoding_defaults;
+import awj.gain_map;
 import awj.hdr_tonemap;
 import awj.image;
 import awj.jpegli_codec;
@@ -70,19 +73,71 @@ bool valid_gain_metadata(const uhdr_gainmap_metadata_t& metadata) noexcept {
   return true;
 }
 
+// Keep JPEGli's ICC and compressed samples intact. The high-level wrapper
+// checks Cb/Cr sampling even at probe time, so reuse the ISO and MPF
+// serializers directly for both XYB layouts.
+awj::compat::expected<std::vector<std::byte>, std::string> assemble_xyb(
+    std::span<const std::byte> base, std::span<const std::byte> gain,
+    const ultrahdr::uhdr_gainmap_metadata_ext_t& metadata, std::uint64_t source_bytes, std::uint64_t limit) {
+  const auto markers = gain_map_detail::jpeg_gain_map_markers(base);
+  const auto sos = markers.layers[0].sos;
+  const auto header_end = markers.layers[0].header_end;
+  if (!header_end || header_end > sos || !markers.layers[0].xyb() || markers.mpf || markers.iso || gain.size() < 2)
+    return awj::compat::unexpected{"HDR JPEG XYB 底图或增益图标记无效。"};
+  ultrahdr::uhdr_gainmap_metadata_frac fractions{};
+  std::vector<std::uint8_t> encoded;
+  auto error = ultrahdr::uhdr_gainmap_metadata_frac::gainmapMetadataFloatToFraction(&metadata, &fractions);
+  if (error.error_code == UHDR_CODEC_OK)
+    error = ultrahdr::uhdr_gainmap_metadata_frac::encodeGainmapMetadata(&fractions, encoded);
+  if (error.error_code != UHDR_CODEC_OK) return awj::compat::unexpected{gain_map_detail::uhdr_error(error)};
+
+  constexpr char urn[] = "urn:iso:std:iso:ts:21496:-1";
+  constexpr std::array<std::uint8_t, 4> version{};
+  const auto mpf_size = ultrahdr::calculateMpfSize();
+  if (encoded.size() > UINT16_MAX - sizeof(urn) - 2 || mpf_size > UINT16_MAX - 2)
+    return awj::compat::unexpected{"HDR JPEG XYB APP2 超过 JPEG 段大小限制。"};
+  const auto primary_size = hdr_cost::add(base.size(), 4 + sizeof(urn) + version.size() + 4 + mpf_size);
+  const auto secondary_size = hdr_cost::add(gain.size(), 4 + sizeof(urn) + encoded.size());
+  const auto total = hdr_cost::add(primary_size, secondary_size);
+  if (total > UINT32_MAX || total > encoding_defaults::effective_max_input_file_bytes() ||
+      (limit && hdr_cost::jpeg_assembly_bytes(source_bytes, base.size(), gain.size(), total) > limit))
+    return awj::compat::unexpected{"HDR JPEG XYB 封装超过 MPF、文件大小或内存预算限制。"};
+  std::vector<std::byte> out;
+  out.reserve(static_cast<std::size_t>(total));
+  auto append = [&](std::span<const std::byte> bytes) { out.insert(out.end(), bytes.begin(), bytes.end()); };
+  auto app2 = [&](std::size_t size) {
+    const auto length = size + 2;
+    out.insert(out.end(), {std::byte{0xff}, std::byte{0xe2}, static_cast<std::byte>(length >> 8),
+                           static_cast<std::byte>(length & 255)});
+  };
+  auto iso = [&](std::span<const std::uint8_t> data) {
+    app2(sizeof(urn) + data.size());
+    append(std::as_bytes(std::span{urn}));
+    append(std::as_bytes(data));
+  };
+  // Keep ISO alongside the other APP markers, and the MP index just before SOS.
+  append(base.first(header_end));
+  iso(version);
+  append(base.subspan(header_end, sos - header_end));
+  // TIFF origin follows the four-byte marker/length and four-byte MPF signature.
+  const auto mpf = ultrahdr::generateMpf(primary_size, 0, secondary_size, primary_size - out.size() - 8);
+  if (!mpf || mpf->getLength() != mpf_size) return awj::compat::unexpected{"HDR JPEG MPF 索引生成失败。"};
+  app2(mpf_size);
+  append({reinterpret_cast<const std::byte*>(mpf->getData()), mpf_size});
+  append(base.subspan(sos));
+  append(gain.first(2));
+  iso(encoded);
+  append(gain.subspan(2));
+  return out;
+}
+
 awj::compat::expected<void, std::string> validate_serialized_capacity(
     std::span<const std::byte> bytes, float target_peak_nits, awj::compat::stop_token stop) {
+  auto pair = gain_map_detail::probe_jpeg(bytes, stop);
+  if (!pair) return awj::compat::unexpected{pair.error()};
+  if (!*pair) return awj::compat::unexpected{"HDR JPEG ISO 元数据序列化重读失败。"};
   if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-  std::unique_ptr<uhdr_codec_private_t, decltype(&uhdr_release_decoder)> decoder(
-      uhdr_create_decoder(), uhdr_release_decoder);
-  if (!decoder) return awj::compat::unexpected{"无法创建 HDR JPEG ISO 元数据校验器。"};
-  uhdr_compressed_image_t data{const_cast<std::byte*>(bytes.data()), bytes.size(), bytes.size(),
-      UHDR_CG_UNSPECIFIED, UHDR_CT_UNSPECIFIED, UHDR_CR_UNSPECIFIED};
-  auto error = uhdr_dec_set_image(decoder.get(), &data);
-  if (error.error_code == UHDR_CODEC_OK) error = uhdr_dec_probe(decoder.get());
-  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-  if (error.error_code != UHDR_CODEC_OK) return awj::compat::unexpected{"HDR JPEG ISO 元数据序列化重读失败。"};
-  const auto* metadata = uhdr_dec_get_gainmap_metadata(decoder.get());
+  const auto* metadata = (**pair).xyb ? &(**pair).xyb->metadata : uhdr_dec_get_gainmap_metadata((**pair).decoder.get());
   if (!metadata || !valid_gain_metadata(*metadata)) return awj::compat::unexpected{"HDR JPEG ISO 重读后的 Gain Map 参数无效。"};
   const auto expected = target_peak_nits / canonical_white_nits;
   if (std::abs(metadata->hdr_capacity_max - expected) > expected * 1.0e-5F) {
@@ -279,7 +334,7 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_hdr_jpeg(
     const ImageBuffer& image, const NativeEncodeSettings& settings, awj::compat::stop_token stop = {}) {
   try {
     if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-    if (settings.visual_quality) return awj::compat::unexpected{"HDR JPEG 不支持视觉质量搜索；请使用 --quality，或 --jpeg-hdr sdr。"};
+    if (settings.visual_quality) return awj::compat::unexpected{"HDR JPEG 不支持视觉质量搜索；请使用 --quality，或 --gainmap off。"};
     if (auto valid = hdr::hdr_detail::validate_rgba(image, "HDR JPEG"); !valid) return awj::compat::unexpected{valid.error()};
     if (image.width > std::numeric_limits<unsigned>::max() || image.height > std::numeric_limits<unsigned>::max()) {
       return awj::compat::unexpected{"HDR JPEG 尺寸超过引擎 unsigned API 范围。"};
@@ -314,7 +369,9 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_hdr_jpeg(
     // Both buffers remain owned by decoded_input for this synchronous call,
     // even when the alternate is HDR and the base must still be tone-mapped.
     if (settings.gain_map_alternative) reserve_source(settings.gain_map_alternative->image);
-    const auto estimated = hdr_cost::jpeg_working_set_bytes(image.width, image.height, 0, engine_threads, source_bytes);
+    const auto estimated = hdr_cost::add(
+        hdr_cost::jpeg_working_set_bytes(image.width, image.height, 0, engine_threads, source_bytes, gain_map_divisor(settings.gain_map)),
+        settings.jpegli_xyb ? hdr_cost::jpeg_xyb_row_bytes(image.width) : 0);
     const auto limit = settings.resources.memory_limit_bytes;
     // limit == 0 means unlimited. Admission owns concurrency; do not divide the
     // global limit by file_parallelism and reject an already-admitted big file.
@@ -323,14 +380,16 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_hdr_jpeg(
     if (!prepared) return awj::compat::unexpected{prepared.error()};
     auto base_settings = settings;
     // Freeze auto from the actual base source before normalization relabels it.
-    if (base_settings.chroma_mode == ChromaMode::auto_keep && !base_settings.jpegli_xyb) {
+    if (!settings.jpegli_xyb && base_settings.chroma_mode == ChromaMode::auto_keep) {
       base_settings.chroma_mode = source_sdr ? jpeg_auto_chroma(*source_sdr) : ChromaMode::yuv444;
+      base_settings.chroma_reason = source_sdr ? "HDR JPEG 按已有 SDR 底图选择采样" : "HDR JPEG 生成的 SDR 底图使用 444";
     }
     base_settings.bit_depth = 8;
     base_settings.rendition.selected = "sdr";
     base_settings.rendition.origin = source_sdr && source_sdr->source_info
         ? std::string{rendition_origin_name(source_sdr->source_info->rendition_origin)} : "tone-mapped";
-    base_settings.rendition.reference_chroma = chroma_mode_name(base_settings.chroma_mode);
+    base_settings.rendition.reference_chroma = settings.jpegli_xyb && base_settings.chroma_mode == ChromaMode::auto_keep
+        ? "XYB 2x2/2x2/1x1" : chroma_mode_name(base_settings.chroma_mode);
     base_settings.rendition.reference_bit_depth = source_sdr ? rendition_reference_depth(*source_sdr) : 8;
     base_settings.rendition.reused_sdr = source_sdr != nullptr;
     base_settings.rendition.tone_mapped = source_sdr == nullptr;
@@ -354,13 +413,15 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_hdr_jpeg(
     const auto base_transfer = UHDR_CT_SRGB;
     base_settings.applied_color_primaries = base_primaries;
     base_settings.applied_transfer_characteristics = base_transfer_cicp;
-    base_settings.applied_matrix_coefficients = base_settings.jpegli_xyb ? 0 : 6;
+    base_settings.applied_matrix_coefficients = settings.jpegli_xyb ? 0 : 6;
     base_settings.applied_color_range = 1;
     base_settings.color_metadata_source = sdr->source_info->color_metadata_source;
     // Old gain-map/color metadata cannot describe the newly encoded base.
     std::erase_if(sdr->metadata, [](const auto& m) { return m.kind != MetadataKind::exif; });
     if (settings.strip_metadata) sdr->metadata.clear();
-    if (auto icc = jpeg_hdr_icc(*sdr, base_transfer, base_gamut); !icc) return awj::compat::unexpected{icc.error()};
+    if (!settings.jpegli_xyb) {
+      if (auto icc = jpeg_hdr_icc(*sdr, base_transfer, base_gamut); !icc) return awj::compat::unexpected{icc.error()};
+    }
     if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
     JpegliImageEncoder jpegli;
     auto base = jpegli.encode(*sdr, base_settings, stop);
@@ -369,6 +430,9 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_hdr_jpeg(
     JpegliImageDecoder decoder;
     auto reference = decoder.decode_memory(base->encoded.bytes, "HDR JPEG base", {.copy_metadata_payloads = false, .stop_token = stop});
     if (!reference) return awj::compat::unexpected{reference.error()};
+    if (settings.jpegli_xyb && (!reference->image.source_info || reference->image.source_info->color_primaries != 1 ||
+        reference->image.source_info->transfer_characteristics != 13))
+      return awj::compat::unexpected{"HDR JPEG XYB 底图未还原为 sRGB，无法计算增益。"};
     if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
     if (auto valid = hdr::hdr_detail::validate_rgba(reference->image, "HDR JPEG base decode"); !valid) {
       return awj::compat::unexpected{valid.error()};
@@ -409,7 +473,7 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_hdr_jpeg(
       if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
       // Arguments 7/8 retain the engine defaults. The ninth argument controls
       // generated metadata here; changing the later C wrapper cannot fix it.
-      const int scale = static_cast<int>(std::min<std::size_t>({4, image.width, image.height}));
+      const int scale = static_cast<int>(std::min<std::size_t>({static_cast<std::size_t>(gain_map_divisor(settings.gain_map)), image.width, image.height}));
       ultrahdr::UltraHdr generator(nullptr, scale, settings.quality, true, 1.0F, UHDR_USAGE_BEST_QUALITY,
           std::numeric_limits<float>::min(), std::numeric_limits<float>::max(), target_peak);
       jpeg_hdr_detail::EngineThreadLimit threads(engine_threads);
@@ -458,34 +522,41 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_hdr_jpeg(
     auto gain_settings = base_settings;
     gain_settings.chroma_mode = ChromaMode::yuv444;
     gain_settings.jpegli_xyb = false;
+    gain_settings.applied_matrix_coefficients = 6;
     gain_settings.jpegli_progressive_level = 0;
     gain_settings.jpegli_gain_map_samples = true;
     auto encoded_map = jpegli.encode(gain, gain_settings, stop);
     if (!encoded_map) return awj::compat::unexpected{encoded_map.error()};
     if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
     gain.planes.clear();
-    std::unique_ptr<uhdr_codec_private_t, decltype(&uhdr_release_encoder)> encoder(uhdr_create_encoder(), uhdr_release_encoder);
-    if (!encoder) return awj::compat::unexpected{"无法创建 HDR JPEG ISO 封装器。"};
-    uhdr_compressed_image_t base_data{base->encoded.bytes.data(), base->encoded.bytes.size(), base->encoded.bytes.size(),
-        base_gamut, base_transfer, UHDR_CR_FULL_RANGE};
-    uhdr_compressed_image_t gain_data{encoded_map->encoded.bytes.data(), encoded_map->encoded.bytes.size(),
-        encoded_map->encoded.bytes.size(), gain_gamut, gain_transfer, gain_range};
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-    auto error = uhdr_enc_set_compressed_image(encoder.get(), &base_data, UHDR_BASE_IMG);
-    if (error.error_code == UHDR_CODEC_OK) error = uhdr_enc_set_gainmap_image(encoder.get(), &gain_data, &metadata);
-    if (error.error_code == UHDR_CODEC_OK) error = uhdr_encode(encoder.get());
-    if (error.error_code != UHDR_CODEC_OK) return awj::compat::unexpected{std::string("HDR JPEG ISO 封装失败: ") + error.detail};
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-    const auto* stream = uhdr_get_encoded_stream(encoder.get());
-    if (!stream || !stream->data || !stream->data_sz ||
-        stream->data_sz > encoding_defaults::effective_max_input_file_bytes()) return awj::compat::unexpected{"HDR JPEG ISO 输出尺寸无效或超过运行时上限。"};
-    const auto assembly = hdr_cost::jpeg_assembly_bytes(
-        hdr_cost::jpeg_source_reservation_bytes(image.width, image.height, source_bytes),
-        base_data.data_sz, gain_data.data_sz, stream->data_sz);
-    if (assembly == UINT64_MAX || (limit && assembly > limit)) return awj::compat::unexpected{"HDR JPEG ISO 封装输出工作集超出内存预算。"};
-    const auto* begin = static_cast<const std::byte*>(stream->data);
-    base->encoded.bytes.assign(begin, begin + stream->data_sz);
-    encoder.reset();
+    if (settings.jpegli_xyb) {
+      auto stream = jpeg_hdr_detail::assemble_xyb(base->encoded.bytes, encoded_map->encoded.bytes, metadata,
+          hdr_cost::jpeg_source_reservation_bytes(image.width, image.height, source_bytes), limit);
+      if (!stream) return awj::compat::unexpected{stream.error()};
+      base->encoded.bytes = std::move(*stream);
+    } else {
+      std::unique_ptr<uhdr_codec_private_t, decltype(&uhdr_release_encoder)> encoder(uhdr_create_encoder(), uhdr_release_encoder);
+      if (!encoder) return awj::compat::unexpected{"无法创建 HDR JPEG ISO 封装器。"};
+      uhdr_compressed_image_t base_data{base->encoded.bytes.data(), base->encoded.bytes.size(), base->encoded.bytes.size(),
+          base_gamut, base_transfer, UHDR_CR_FULL_RANGE};
+      uhdr_compressed_image_t gain_data{encoded_map->encoded.bytes.data(), encoded_map->encoded.bytes.size(),
+          encoded_map->encoded.bytes.size(), gain_gamut, gain_transfer, gain_range};
+      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      auto error = uhdr_enc_set_compressed_image(encoder.get(), &base_data, UHDR_BASE_IMG);
+      if (error.error_code == UHDR_CODEC_OK) error = uhdr_enc_set_gainmap_image(encoder.get(), &gain_data, &metadata);
+      if (error.error_code == UHDR_CODEC_OK) error = uhdr_encode(encoder.get());
+      if (error.error_code != UHDR_CODEC_OK) return awj::compat::unexpected{std::string("HDR JPEG ISO 封装失败: ") + error.detail};
+      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      const auto* stream = uhdr_get_encoded_stream(encoder.get());
+      if (!stream || !stream->data || !stream->data_sz ||
+          stream->data_sz > encoding_defaults::effective_max_input_file_bytes()) return awj::compat::unexpected{"HDR JPEG ISO 输出尺寸无效或超过运行时上限。"};
+      const auto assembly = hdr_cost::jpeg_assembly_bytes(
+          hdr_cost::jpeg_source_reservation_bytes(image.width, image.height, source_bytes),
+          base_data.data_sz, gain_data.data_sz, stream->data_sz);
+      if (assembly == UINT64_MAX || (limit && assembly > limit)) return awj::compat::unexpected{"HDR JPEG ISO 封装输出工作集超出内存预算。"};
+      const auto* begin = static_cast<const std::byte*>(stream->data);
+      base->encoded.bytes.assign(begin, begin + stream->data_sz);
+    }
     std::vector<std::byte>{}.swap(encoded_map->encoded.bytes);
     if (auto checked = jpeg_hdr_detail::validate_serialized_capacity(base->encoded.bytes, target_peak, stop); !checked) {
       return awj::compat::unexpected{checked.error()};
@@ -499,9 +570,10 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_hdr_jpeg(
         prepared->scanned_y.peak, canonical_y_peak, canonical_component_peak, target_peak);
     base->diagnostics.applied_color_primaries = base_primaries;
     base->diagnostics.applied_transfer_characteristics = base_transfer_cicp;
-    base->diagnostics.applied_matrix_coefficients = base_settings.jpegli_xyb ? 0 : 6;
+    base->diagnostics.applied_matrix_coefficients = settings.jpegli_xyb ? 0 : 6;
     base->diagnostics.applied_color_range = 1;
-    base->diagnostics.applied_icc = "essential-base-and-alternate";
+    base->diagnostics.applied_icc = settings.jpegli_xyb ? "essential-xyb-and-alternate" : "essential-base-and-alternate";
+    if (settings.jpegli_xyb) base->diagnostics.color_reason += "；底图 JPEGli XYB + ICC，按解码后的 sRGB 生成增益";
     base->diagnostics.rendition.gain_map_generated = true;
     base->diagnostics.rendition.gain_map_width = static_cast<std::uint32_t>(gain.width);
     base->diagnostics.rendition.gain_map_height = static_cast<std::uint32_t>(gain.height);

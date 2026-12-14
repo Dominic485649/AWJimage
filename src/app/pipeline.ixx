@@ -170,13 +170,14 @@ std::string large_image_actions_text(const LargeImageDecision& decision) {
   }
 
   if (actions.empty()) {
-    actions = "无可用大图编码器";
+    actions = awj::message("无可用大图编码器", "No large image encoder available");
   }
   return actions;
 }
 
 std::string large_image_report_message(const BatchLargeImageItem& item) {
-  return awj::compat::format("超大图自动处理：{}x{}，原因 {}；可用处理方式：{}；{}",
+  return awj::message_format("超大图自动处理：{}x{}，原因 {}；可用处理方式：{}；{}",
+        "Large image {}x{}, reason {}, available modes {}, {}",
                      item.dimensions.width, item.dimensions.height,
                      large_image_reason_name(item.decision.reason),
                      large_image_actions_text(item.decision),
@@ -185,8 +186,8 @@ std::string large_image_report_message(const BatchLargeImageItem& item) {
 
 std::string large_image_action_text(const BatchLargeImageItem& item) {
   const auto actions = large_image_actions_text(item.decision);
-  return awj::compat::format(
-      "[LARGE] {:04} {} ({}x{}, {}) -> 自动大图：{}；{}", item.file.index + 1,
+  return awj::message_format("[LARGE] {:04} {} ({}x{}, {}) -> 自动大图：{}；{}",
+        "[LARGE] {:04} {} ({}x{}, {}) -> large image mode {}, {}", item.file.index + 1,
       path_to_utf8(item.file.path.filename()), item.dimensions.width,
       item.dimensions.height, large_image_reason_name(item.decision.reason),
       actions, item.decision.reason_text);
@@ -194,7 +195,8 @@ std::string large_image_action_text(const BatchLargeImageItem& item) {
 
 std::string large_image_log_text(const BatchLargeImageItem& item) {
   const auto actions = large_image_actions_text(item.decision);
-  return awj::compat::format("[LARGE] {:04} ({}x{}, {}) -> 自动大图：{}；{}",
+  return awj::message_format("[LARGE] {:04} ({}x{}, {}) -> 自动大图：{}；{}",
+        "[LARGE] {:04} ({}x{}, {}) -> large image mode {}, {}",
                      item.file.index + 1, item.dimensions.width,
                      item.dimensions.height,
                      large_image_reason_name(item.decision.reason), actions,
@@ -262,7 +264,7 @@ awj::compat::expected<ClassifiedWork, std::string> classify_work_for_avif(
     const AppConfig& cfg, const std::vector<ImageFile>& files,
     std::uint64_t memory_limit, awj::compat::stop_token stop = {}) {
   try {
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     struct ProbeResult {
       std::optional<ImageDimensions> dimensions;
       std::uint64_t reservation{};
@@ -277,13 +279,13 @@ awj::compat::expected<ClassifiedWork, std::string> classify_work_for_avif(
     std::vector<ProbeWork> pending;
     pending.reserve(files.size());
     for (std::size_t i = 0; i < files.size(); ++i) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       auto& result = probed[i];
       result.reservation = dimension_probe_working_set_bytes(files[i].path, files[i].bytes);
       if (memory_limit && result.reservation > memory_limit) {
         result.memory_rejected = true;
-        result.error = awj::compat::format(
-            "尺寸探测工作集 {} 超过内存预算 {}，未读取完整输入。",
+        result.error = awj::message_format("[PROBE_MEMORY] 尺寸探测工作集 {} 超过内存预算 {}，未读取完整输入。",
+        "[PROBE_MEMORY] Probe working set {} exceeds memory budget {}. Input not read.",
             format_size(result.reservation), format_size(memory_limit));
       } else {
         pending.push_back({result.reservation, i});
@@ -317,7 +319,7 @@ awj::compat::expected<ClassifiedWork, std::string> classify_work_for_avif(
           if (dimensions) result.dimensions = std::move(*dimensions);
           else {
             result.error = std::move(dimensions.error());
-            result.memory_rejected = result.error.starts_with("尺寸探测工作集 ");
+            result.memory_rejected = result.error.starts_with("[PROBE_MEMORY] ");
           }
         }
       } catch (...) {
@@ -338,28 +340,28 @@ awj::compat::expected<ClassifiedWork, std::string> classify_work_for_avif(
     run_probes();
     workers.clear();
     if (failure) std::rethrow_exception(failure);
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
 
     // 少数 ICC/输入增长只有读取过程中才能精化需求。并行预约均已释放后，
     // 最多独占重试一次，不持有部分 metadata 等待其他探测释放内存。
     if (memory_limit) {
       WicFallbackComApartment com{cfg.allow_wic_fallback};
       for (std::size_t i = 0; i < probed.size(); ++i) {
-        if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+        if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
         auto& result = probed[i];
         if (!result.memory_rejected || result.reservation >= memory_limit) continue;
         auto dimensions = probe_image_dimensions_for_path(files[i].path,
             DecoderRegistryOptions{.allow_wic_fallback = cfg.allow_wic_fallback && com.usable(),
                 .decode_threads = 1, .stop_token = stop,
                 .probe_memory_reservation_bytes = memory_limit});
-        if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+        if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
         if (dimensions) {
           result.dimensions = std::move(*dimensions);
           result.memory_rejected = false;
           result.error.clear();
         } else {
           result.error = std::move(dimensions.error());
-          result.memory_rejected = result.error.starts_with("尺寸探测工作集 ");
+          result.memory_rejected = result.error.starts_with("[PROBE_MEMORY] ");
         }
       }
     }
@@ -374,7 +376,7 @@ awj::compat::expected<ClassifiedWork, std::string> classify_work_for_avif(
                  capability.supports_avif_grid;
         });
     for (std::size_t i = 0; i < files.size(); ++i) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       const auto& image = files[i];
       auto& probe = probed[i];
       if (probe.memory_rejected) {
@@ -418,11 +420,11 @@ awj::compat::expected<ClassifiedWork, std::string> classify_work_for_avif(
     }
     return classified;
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"批处理分类列表内存不足。"};
+    return awj::compat::unexpected{awj::message("批处理分类列表内存不足。", "Insufficient memory to classify the batch.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"批处理分类列表数量超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("批处理分类列表数量超过运行时限制。", "Too many items to classify.")};
   } catch (const std::exception&) {
-    return awj::compat::unexpected{"批处理尺寸探测发生异常。"};
+    return awj::compat::unexpected{awj::message("批处理尺寸探测发生异常。", "Failed to probe image dimensions.")};
   }
 }
 
@@ -466,7 +468,7 @@ awj::compat::expected<void, std::string> reject_over_memory_budget(
     try {
       if (classified.memory_rejected.size() >
           std::numeric_limits<std::size_t>::max() - source.size()) {
-        return awj::compat::unexpected{"内存预算预检列表数量超过运行时限制。"};
+        return awj::compat::unexpected{awj::message("内存预算预检列表数量超过运行时限制。", "Too many items to estimate memory.")};
       }
       classified.memory_rejected.reserve(classified.memory_rejected.size() +
                                          source.size());
@@ -487,9 +489,9 @@ awj::compat::expected<void, std::string> reject_over_memory_budget(
       }
       source = std::move(retained);
     } catch (const std::bad_alloc&) {
-      return awj::compat::unexpected{"内存预算预检列表内存不足。"};
+      return awj::compat::unexpected{awj::message("内存预算预检列表内存不足。", "Insufficient memory to estimate the working set.")};
     } catch (const std::length_error&) {
-      return awj::compat::unexpected{"内存预算预检列表数量超过运行时限制。"};
+      return awj::compat::unexpected{awj::message("内存预算预检列表数量超过运行时限制。", "Too many items to estimate memory.")};
     }
     return {};
   };
@@ -512,9 +514,9 @@ awj::compat::expected<void, std::string> reject_over_memory_budget(
     classified.large_mode = std::move(retained);
     return {};
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"大图内存预算预检列表内存不足。"};
+    return awj::compat::unexpected{awj::message("大图内存预算预检列表内存不足。", "Insufficient memory to estimate large image processing.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"大图内存预算预检列表数量超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("大图内存预算预检列表数量超过运行时限制。", "Too many large images for memory planning.")};
   }
 }
 
@@ -527,7 +529,7 @@ awj::compat::expected<std::vector<WorkGroup>, std::string> build_work_groups(
   try {
     if (large_items.size() > groups.max_size() ||
         classified.size() > groups.max_size() - large_items.size())
-      return awj::compat::unexpected{"批处理工作组数量超过运行时限制。"};
+      return awj::compat::unexpected{awj::message("批处理工作组数量超过运行时限制。", "Too many batch groups.")};
     const auto count = classified.size() + large_items.size();
     groups.reserve(count);
     index_by_output.reserve(count);
@@ -553,9 +555,9 @@ awj::compat::expected<std::vector<WorkGroup>, std::string> build_work_groups(
       awj::compat::ranges::sort(group.large_items, [](const auto& a, const auto& b) { return a.file.index < b.file.index; });
     }
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"批处理工作组内存不足。"};
+    return awj::compat::unexpected{awj::message("批处理工作组内存不足。", "Insufficient memory for batch groups.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"批处理工作组数量超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("批处理工作组数量超过运行时限制。", "Too many batch groups.")};
   }
 
   awj::compat::ranges::sort(groups, [](const WorkGroup& left, const WorkGroup& right) {
@@ -587,7 +589,8 @@ std::string format_result_line(const EncodeResult& result) {
   };
   if (result.ok) {
     if (result.skipped) {
-      return awj::compat::format("[SKIP] {:04} {} -> 已存在", result.index + 1,
+      return awj::message_format("[SKIP] {:04} {} -> 已存在",
+        "[SKIP] {:04} {} -> already exists", result.index + 1,
                          path_to_utf8(result.input_path.filename()));
     }
 
@@ -597,23 +600,20 @@ std::string format_result_line(const EncodeResult& result) {
                                    static_cast<double>(result.original_bytes);
     if (result.requested_visual_quality) {
       if (result.lossless) {
-        return awj::compat::format(
-            "[ OK ] {:04} {} -> {} ({}, {:.1f}%, {:.2f}s, VQ {}→lossless, q{}, "
+        return awj::message_format("[ OK ] {:04} {} -> {} ({}, {:.1f}%, {:.2f}s, VQ {}→lossless, q{}, "
             "{} 次){}",
+        "[ OK ] {:04} {} -> {} ({}, {:.1f}%, {:.2f}s, VQ {}→lossless, q{}, {} attempts){}",
             result.index + 1, path_to_utf8(result.input_path.filename()),
             path_to_utf8(result.output_path.filename()),
             format_size(result.output_bytes), ratio * 100.0, result.seconds,
             *result.requested_visual_quality, result.final_encoder_quality,
             result.search_attempt_count, warning_suffix());
       }
-      // 注意：Studio 会在 src/ui/main.cpp 里对子进程 stdout 嗅探 "未达标" 来给
-      // 队列行打警告标记。这条文本属于跨进程约定，必须保持中文；worker 输出与
-      // 日志不跟随界面语言。改动前先看那边的说明。
       const char* target_state =
-          result.visual_quality_target_met ? "" : ", 未达标兜底";
-      return awj::compat::format(
-          "[ OK ] {:04} {} -> {} ({}, {:.1f}%, {:.2f}s, VQ {}→{:.2f}{}, q{}, "
+          result.visual_quality_target_met ? "" : awj::message(", 未达标兜底", ", below target");
+      return awj::message_format("[ OK ] {:04} {} -> {} ({}, {:.1f}%, {:.2f}s, VQ {}→{:.2f}{}, q{}, "
           "{} 次){}",
+        "[ OK ] {:04} {} -> {} ({}, {:.1f}%, {:.2f}s, VQ {}→{:.2f}{}, q{}, {} attempts){}",
           result.index + 1, path_to_utf8(result.input_path.filename()),
           path_to_utf8(result.output_path.filename()),
           format_size(result.output_bytes), ratio * 100.0, result.seconds,
@@ -671,7 +671,7 @@ awj::compat::expected<RecycleIdentity, std::string> recycle_file_identity(const 
   std::error_code path_ec;
   const auto absolute = core_detail::absolute_path_preserving_components(path, path_ec);
   if (path_ec || !core_detail::safe_unlinked_path(absolute.parent_path(), true))
-    return awj::compat::unexpected{"路径包含链接或不可验证的父目录。"};
+    return awj::compat::unexpected{awj::message("路径包含链接或不可验证的父目录。", "The path contains a link or unverifiable parent.")};
 #ifdef _WIN32
   UniqueFileHandle file{CreateFileW(absolute.c_str(), FILE_READ_ATTRIBUTES,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -686,7 +686,7 @@ awj::compat::expected<RecycleIdentity, std::string> recycle_file_identity(const 
       !GetFileInformationByHandleEx(file.get(), FileIdInfo, &id, sizeof(id)) ||
       !GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof(basic)) ||
       !GetFileSizeEx(file.get(), &size) || size.QuadPart < 0)
-    return awj::compat::unexpected{"无法取得普通文件的稳定身份。"};
+    return awj::compat::unexpected{awj::message("无法取得普通文件的稳定身份。", "Cannot identify a regular file.")};
   RecycleIdentity identity{.object = {.volume = id.VolumeSerialNumber},
       .bytes = static_cast<std::uint64_t>(size.QuadPart),
       .modified = static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart),
@@ -699,7 +699,7 @@ awj::compat::expected<RecycleIdentity, std::string> recycle_file_identity(const 
   UniqueFileHandle file{::open(absolute.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
   struct stat info{};
   if (!file || ::fstat(file.get(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0)
-    return awj::compat::unexpected{"无法取得普通文件的稳定身份。"};
+    return awj::compat::unexpected{awj::message("无法取得普通文件的稳定身份。", "Cannot identify a regular file.")};
   return RecycleIdentity{.object = {.volume = static_cast<std::uint64_t>(info.st_dev),
                                   .file = {static_cast<std::uint64_t>(info.st_ino), 0}},
       .bytes = static_cast<std::uint64_t>(info.st_size),
@@ -723,7 +723,7 @@ struct SourceRecyclePlan {
 awj::compat::expected<SourceRecyclePlan, std::string> make_source_recycle_plan(
     const AppConfig& cfg, std::span<const ImageFile> files,
     awj::compat::stop_token stop = {}) {
-  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+  if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
   SourceRecyclePlan plan;
   plan.entries.resize(files.size());
   std::unordered_map<PathText, std::size_t> inputs;
@@ -731,15 +731,15 @@ awj::compat::expected<SourceRecyclePlan, std::string> make_source_recycle_plan(
   std::vector<PathText> keys(files.size());
   std::vector<std::optional<RecycleObject>> dependency_objects(files.size());
   for (const auto& file : files) {
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-    if (file.index >= files.size()) return awj::compat::unexpected{"输入序号无效。"};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
+    if (file.index >= files.size()) return awj::compat::unexpected{awj::message("输入序号无效。", "Invalid input index.")};
     auto& entry = plan.entries[file.index];
-    if (!entry.source.empty()) return awj::compat::unexpected{"输入序号重复。"};
+    if (!entry.source.empty()) return awj::compat::unexpected{awj::message("输入序号重复。", "Duplicate input index.")};
     std::error_code ec;
     entry.source = core_detail::absolute_path_preserving_components(file.path, ec);
-    if (ec) return awj::compat::unexpected{"无法规范化输入保护路径。"};
+    if (ec) return awj::compat::unexpected{awj::message("无法规范化输入保护路径。", "Cannot normalize the input path.")};
     const auto canonical = fs::weakly_canonical(entry.source, ec);
-    if (ec) return awj::compat::unexpected{"无法规范化输入保护路径。"};
+    if (ec) return awj::compat::unexpected{awj::message("无法规范化输入保护路径。", "Cannot normalize the input path.")};
     keys[file.index] = normalized_lower_path_key(canonical);
     ++inputs[keys[file.index]];
     auto identity = recycle_file_identity(entry.source);
@@ -759,21 +759,21 @@ awj::compat::expected<SourceRecyclePlan, std::string> make_source_recycle_plan(
   // Apply input protection for every mode, including explicit overwrite and
   // manifests. Hard-link aliases are not caught by a pathname-only comparison.
   for (const auto& file : files) {
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     std::error_code ec;
     const auto output = fs::weakly_canonical(output_path_for(cfg, file), ec);
     if (ec || inputs.contains(normalized_lower_path_key(output)))
-      return awj::compat::unexpected{"输出路径会覆盖队列输入，已保留所有源文件。"};
+      return awj::compat::unexpected{awj::message("输出路径会覆盖队列输入，已保留所有源文件。", "Output would overwrite a queued input. All sources retained.")};
     if (auto identity = recycle_file_identity(output); identity && objects.contains(identity->object))
-      return awj::compat::unexpected{"输出路径是队列输入的硬链接，已保留所有源文件。"};
+      return awj::compat::unexpected{awj::message("输出路径是队列输入的硬链接，已保留所有源文件。", "Output is a hard link to a queued input. All sources retained.")};
   }
   for (std::size_t i = 0; i < plan.entries.size(); ++i) {
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     auto& entry = plan.entries[i];
     if (inputs[keys[i]] > 1 || (dependency_objects[i] && objects[*dependency_objects[i]] > 1))
-      entry.retain_reason = "重复源或其他输入仍依赖同一文件。";
+      entry.retain_reason = awj::message("重复源或其他输入仍依赖同一文件。", "Another input still depends on the same file.");
     else if (entry.identity && entry.identity->links != 1)
-      entry.retain_reason = "源文件存在硬链接，无法安全独立回收。";
+      entry.retain_reason = awj::message("源文件存在硬链接，无法安全独立回收。", "Source has hard links and cannot be recycled safely.");
   }
   return plan;
 }
@@ -915,10 +915,10 @@ awj::compat::expected<void, std::string> recycle_successful_source(
   if (!cfg.delete_source || !result.processed || !result.ok || result.skipped ||
       result.canceled || stop_token.stop_requested()) return {};
   if (result.index >= plan.entries.size())
-    return awj::compat::unexpected{"源文件身份记录缺失。"};
+    return awj::compat::unexpected{awj::message("源文件身份记录缺失。", "Missing source identity.")};
   const auto& entry = plan.entries[result.index];
   if (!entry.retain_reason.empty()) return awj::compat::unexpected{entry.retain_reason};
-  if (!entry.identity) return awj::compat::unexpected{"源文件身份不可验证。"};
+  if (!entry.identity) return awj::compat::unexpected{awj::message("源文件身份不可验证。", "Source identity could not be verified.")};
   std::error_code input_ec;
   const auto actual_input = core_detail::absolute_path_preserving_components(result.input_path, input_ec);
   // Validate the result's raw spelling too; a lexical key alone can conflate
@@ -927,24 +927,24 @@ awj::compat::expected<void, std::string> recycle_successful_source(
   if (input_ec || !input_identity || *input_identity != *entry.identity ||
       normalized_lower_path_key(actual_input) != normalized_lower_path_key(entry.source) ||
       result.original_bytes != entry.identity->bytes)
-    return awj::compat::unexpected{"成功结果与扫描源文件不匹配。"};
+    return awj::compat::unexpected{awj::message("成功结果与扫描源文件不匹配。", "The result does not match the source.")};
   auto current = recycle_file_identity(entry.source);
   if (!current || *current != *entry.identity)
-    return awj::compat::unexpected{"源路径或文件身份已变化。"};
+    return awj::compat::unexpected{awj::message("源路径或文件身份已变化。", "Source path or identity changed.")};
   std::error_code output_ec;
   const auto output_path = core_detail::absolute_path_preserving_components(result.output_path, output_ec);
   auto output = recycle_file_identity(output_path);
   if (output_ec || !output || !result.output_bytes || output->bytes != result.output_bytes || output->links != 1)
-    return awj::compat::unexpected{"最终输出未落盘或无法安全确认。"};
+    return awj::compat::unexpected{awj::message("最终输出未落盘或无法安全确认。", "Final output could not be verified.")};
   if (output->object == current->object ||
       normalized_lower_path_key(output_path) == normalized_lower_path_key(entry.source))
-    return awj::compat::unexpected{"最终输出与源文件相同。"};
+    return awj::compat::unexpected{awj::message("最终输出与源文件相同。", "Source and output are identical.")};
   if (stop_token.stop_requested()) return {};
   if (cfg.write_log || cfg.write_summary) {
     auto digest = file_sha256_hex(entry.source);
     const auto after_hash = recycle_file_identity(entry.source);
     if (!digest || !after_hash || *after_hash != *entry.identity)
-      return awj::compat::unexpected{"回收前无法保存可靠的源 SHA-256，源文件已保留。"};
+      return awj::compat::unexpected{awj::message("回收前无法保存可靠的源 SHA-256，源文件已保留。", "Could not record the source SHA-256 before recycling.")};
     result.input_sha256_snapshot = std::move(*digest);
   }
 #ifdef _WIN32
@@ -952,8 +952,8 @@ awj::compat::expected<void, std::string> recycle_successful_source(
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     struct ComScope { HRESULT result; ~ComScope() { if (SUCCEEDED(result)) CoUninitialize(); } } com{initialized};
     if (FAILED(initialized))
-      return awj::compat::unexpected{awj::compat::format(
-          "系统回收站 STA 初始化失败：HRESULT=0x{:08X}。", static_cast<unsigned int>(initialized))};
+      return awj::compat::unexpected{awj::message_format("系统回收站 STA 初始化失败：HRESULT=0x{:08X}。",
+        "Recycle bin initialization failed (HRESULT 0x{:08X}).", static_cast<unsigned int>(initialized))};
     RecycleOnlySink sink{entry.source, *current, output_path, *output, stop_token};
     Microsoft::WRL::ComPtr<IFileOperation> operation;
     Microsoft::WRL::ComPtr<IShellItem> item;
@@ -992,10 +992,10 @@ awj::compat::expected<void, std::string> recycle_successful_source(
     result.recycled_source_path = std::move(sink.recycled_path);
     result.recycled_source_shell_item = std::move(sink.recycled_shell_item);
     if (FAILED(hr) || aborted || !sink.confirmed)
-      return awj::compat::unexpected{awj::compat::format(
-          "系统回收未完成或未确认，不会降级永久删除：stage={}, HRESULT=0x{:08X}, aborted={}, "
+      return awj::compat::unexpected{awj::message_format("系统回收未完成或未确认，不会降级永久删除：stage={}, HRESULT=0x{:08X}, aborted={}, "
           "Start={}, Finish={} (0x{:08X}), Pre={} (flags=0x{:08X}, HRESULT=0x{:08X}, name=0x{:08X}, reject={}), "
           "Post={} (flags=0x{:08X}, HRESULT=0x{:08X}, recycled_item={})。",
+        "Recycling was not confirmed. No permanent deletion. stage={}, HRESULT=0x{:08X}, aborted={}, Start={}, Finish={} (0x{:08X}), Pre={} (flags=0x{:08X}, HRESULT=0x{:08X}, name=0x{:08X}, reject={}), Post={} (flags=0x{:08X}, HRESULT=0x{:08X}, recycled_item={}).",
           stage, static_cast<unsigned int>(hr), aborted != FALSE,
           sink.started, sink.finished, static_cast<unsigned int>(sink.finish_result),
           sink.pre_delete_seen, static_cast<unsigned int>(sink.pre_delete_flags),
@@ -1006,20 +1006,20 @@ awj::compat::expected<void, std::string> recycle_successful_source(
   };
   // WIC workers use MTA. Shell file operations require STA; use a short-lived,
   // joined owner instead of changing the decoder's apartment or detaching work.
-  awj::compat::expected<void, std::string> status = awj::compat::unexpected{"系统回收线程未启动。"};
+  awj::compat::expected<void, std::string> status = awj::compat::unexpected{awj::message("系统回收线程未启动。", "Recycle thread failed to start.")};
   {
     awj::compat::scoped_worker owner{[&] {
       try { status = recycle_on_sta(); }
-      catch (...) { status = awj::compat::unexpected{"系统回收检查异常，未降级永久删除。"}; }
+      catch (...) { status = awj::compat::unexpected{awj::message("系统回收检查异常，未降级永久删除。", "Recycle check failed. No permanent deletion.")}; }
     }};
   }
   return status;
 #else
   const auto expected_output = *output;
   const auto& api = gio_trash_api();
-  if (!api) return awj::compat::unexpected{"桌面 GIO 回收机制不可用。"};
+  if (!api) return awj::compat::unexpected{awj::message("桌面 GIO 回收机制不可用。", "Desktop trash is unavailable.")};
   void* file = api.new_for_path(entry.source.c_str());
-  if (!file) return awj::compat::unexpected{"无法创建桌面回收请求。"};
+  if (!file) return awj::compat::unexpected{awj::message("无法创建桌面回收请求。", "Could not create trash request.")};
   struct GioFileScope { const GioTrashApi& api; void* file; ~GioFileScope() { api.unref(file); } } guard{api, file};
   // g_file_trash fails (e.g. G_IO_ERROR_NOT_SUPPORTED) if recovery is not
   // available; never substitute g_file_delete, unlink, or a directory named trash.
@@ -1028,9 +1028,9 @@ awj::compat::expected<void, std::string> recycle_successful_source(
   if (stop_token.stop_requested()) return {};
   if (!current || *current != *entry.identity || !output || *output != expected_output ||
       output->object == current->object)
-    return awj::compat::unexpected{"回收前源文件或输出身份已变化。"};
+    return awj::compat::unexpected{awj::message("回收前源文件或输出身份已变化。", "File identity changed before recycling.")};
   if (!api.trash(file, nullptr, nullptr))
-    return awj::compat::unexpected{"桌面回收失败，源文件已保留；不会降级永久删除。"};
+    return awj::compat::unexpected{awj::message("桌面回收失败，源文件已保留；不会降级永久删除。", "Moving to trash failed. Source retained.")};
 #endif
   return {};
 }
@@ -1077,7 +1077,7 @@ void emit_item_started_noexcept(
                                    .input_path = image.path,
                                    .output_path = output_path_for(cfg, image),
                                    .original_bytes = image.bytes,
-                                   .message = "正在转码"}});
+                                   .message = awj::message("正在转码", "Encoding")}});
   });
 }
 
@@ -1106,18 +1106,19 @@ void recycle_source_noexcept(const AppConfig& cfg, const SourceRecyclePlan& plan
   try {
     auto recycled = recycle_successful_source(cfg, plan, result, stop_token);
     if (recycled) return;
-    const auto warning = awj::compat::format("源文件未确认回收：{}", recycled.error());
+    const auto warning = awj::message_format("源文件未确认回收：{}",
+        "Could not confirm source recycling. {}", recycled.error());
     result.message = result.message.empty() || result.message == "OK"
         ? warning : awj::compat::format("{}；{}", result.message, warning);
     logger.warn(warning);
     emit_progress(progress, BatchProgress{.kind = BatchEventKind::warning,
         .completed = completed, .total = total, .text = "[WARN] " + warning});
   } catch (...) {
-    logger.warn("源文件回收检查异常，未执行永久删除。");
+    logger.warn(awj::message("源文件回收检查异常，未执行永久删除。", "Recycle check failed. No permanent deletion."));
     best_effort([&] {
       emit_progress(progress, BatchProgress{.kind = BatchEventKind::warning,
           .completed = completed, .total = total,
-          .text = "[WARN] 源文件回收检查异常，未执行永久删除。"});
+          .text = awj::message("[WARN] 源文件回收检查异常，未执行永久删除。", "[WARN] Recycle check failed. No permanent deletion.")});
     });
   }
 }
@@ -1128,7 +1129,7 @@ void report_worker_exception_noexcept(FileLogger& logger,
                                       std::size_t total) noexcept {
   report_worker_warning_noexcept(logger, progress, completed, total,
                                  "worker failed",
-                                 "[WARN] 工作线程异常，已停止该线程。");
+                                 awj::message("[WARN] 工作线程异常，已停止该线程。", "[WARN] Worker failed and stopped."));
 }
 
 
@@ -1183,19 +1184,20 @@ WorkExecutionResult encode_work_groups(
     worker_failures.fetch_add(1);
     try {
       const auto text =
-          awj::compat::format("[WARN] 工作线程列表内存不足，需要 {} 个线程槽。", jobs);
+          awj::message_format("[WARN] 工作线程列表内存不足，需要 {} 个线程槽。",
+        "[WARN] Insufficient memory for {} worker slots.", jobs);
       report_worker_warning_noexcept(logger, progress, completed.load(),
                                      progress_total, text, text);
     } catch (...) {
       report_worker_warning_noexcept(
           logger, progress, completed.load(), progress_total,
-          "worker list allocation failed", "[WARN] 工作线程列表内存不足。");
+          "worker list allocation failed", awj::message("[WARN] 工作线程列表内存不足。", "[WARN] Insufficient memory for worker slots."));
     }
     execution.worker_failures = worker_failures.load();
     return execution;
   } catch (const std::length_error&) {
     worker_failures.fetch_add(1);
-    constexpr std::string_view text = "[WARN] 工作线程列表数量超过运行时限制。";
+    const std::string_view text = awj::message("[WARN] 工作线程列表数量超过运行时限制。", "[WARN] Worker limit exceeded.");
     report_worker_warning_noexcept(logger, progress, completed.load(),
                                    progress_total, text, text);
     execution.worker_failures = worker_failures.load();
@@ -1221,9 +1223,9 @@ WorkExecutionResult encode_work_groups(
             worker_cfg.emplace(cfg);
             worker_cfg->allow_wic_fallback = false;
             try {
-              const auto text = awj::compat::format(
-                  "[WARN] 工作线程 WIC fallback COM 初始化失败，已禁用该线程的 "
+              const auto text = awj::message_format("[WARN] 工作线程 WIC fallback COM 初始化失败，已禁用该线程的 "
                   "WIC fallback: 0x{:08X}",
+        "[WARN] WIC initialization failed. Fallback disabled for this thread (0x{:08X}).",
                   static_cast<unsigned int>(com.init()));
               report_worker_warning_noexcept(logger, progress, completed.load(),
                                              progress_total, text, text);
@@ -1231,8 +1233,8 @@ WorkExecutionResult encode_work_groups(
               report_worker_warning_noexcept(
                   logger, progress, completed.load(), progress_total,
                   "worker WIC fallback COM initialization failed",
-                  "[WARN] 工作线程 WIC fallback COM 初始化失败，已禁用该线程的 "
-                  "WIC fallback。");
+                  awj::message("[WARN] 工作线程 WIC fallback COM 初始化失败，已禁用该线程的 "
+                  "WIC fallback。", "[WARN] WIC initialization failed. Fallback disabled for this thread."));
             }
           }
           const auto& effective_cfg = worker_cfg ? *worker_cfg : cfg;
@@ -1267,8 +1269,8 @@ WorkExecutionResult encode_work_groups(
                     BatchProgress{.kind = BatchEventKind::warning,
                                   .completed = completed.load(),
                                   .total = progress_total,
-                                  .text = awj::compat::format(
-                                      "[WARN] 输出重名: {} 个输入将依次覆盖 {}",
+                                  .text = awj::message_format("[WARN] 输出重名: {} 个输入将依次覆盖 {}",
+        "[WARN] Output collision. {} inputs will overwrite {} in order.",
                                       group.files.size(),
                                       display_path_for_user(output_path_for(
                                           cfg, group.files.back())))});
@@ -1332,7 +1334,7 @@ WorkExecutionResult encode_work_groups(
                 report_worker_warning_noexcept(
                     logger, progress, done, progress_total,
                     "item progress reporting failed",
-                    "[WARN] 单项进度报告生成失败，结果已记录。");
+                    awj::message("[WARN] 单项进度报告生成失败，结果已记录。", "[WARN] Could not display progress. Result recorded."));
               }
             }
           }
@@ -1345,15 +1347,15 @@ WorkExecutionResult encode_work_groups(
           report_worker_warning_noexcept(
               logger, progress, completed.load(), progress_total,
               "worker failed: unknown exception",
-              "[WARN] 工作线程异常，已停止该线程: 未知异常");
+              awj::message("[WARN] 工作线程异常，已停止该线程: 未知异常", "[WARN] Worker failed and stopped."));
         }
       });
     } catch (const std::bad_alloc&) {
       worker_failures.fetch_add(1);
       try {
-        const auto text = awj::compat::format(
-            "[WARN] 创建工作线程失败，线程状态内存不足，已继续等待已启动线程: "
+        const auto text = awj::message_format("[WARN] 创建工作线程失败，线程状态内存不足，已继续等待已启动线程: "
             "{}/{}",
+        "[WARN] Insufficient memory to start workers. Waiting for {}/{} workers.",
             worker_index, jobs);
         report_worker_warning_noexcept(logger, progress, completed.load(),
                                        progress_total, text, text);
@@ -1361,8 +1363,8 @@ WorkExecutionResult encode_work_groups(
         report_worker_warning_noexcept(
             logger, progress, completed.load(), progress_total,
             "worker thread creation allocation failed",
-            "[WARN] "
-            "创建工作线程失败，线程状态内存不足，已继续等待已启动线程。");
+            awj::message("[WARN] "
+            "创建工作线程失败，线程状态内存不足，已继续等待已启动线程。", "[WARN] Insufficient worker memory. Waiting for active workers."));
       }
       break;
     } catch (const std::system_error&) {
@@ -1370,14 +1372,14 @@ WorkExecutionResult encode_work_groups(
       report_worker_warning_noexcept(
           logger, progress, completed.load(), progress_total,
           "worker thread creation failed",
-          "[WARN] 创建工作线程失败，已继续等待已启动线程。");
+          awj::message("[WARN] 创建工作线程失败，已继续等待已启动线程。", "[WARN] Could not start a worker. Waiting for active workers."));
       break;
     } catch (const std::exception&) {
       worker_failures.fetch_add(1);
       report_worker_warning_noexcept(
           logger, progress, completed.load(), progress_total,
           "worker thread creation failed",
-          "[WARN] 创建工作线程失败，已继续等待已启动线程。");
+          awj::message("[WARN] 创建工作线程失败，已继续等待已启动线程。", "[WARN] Could not start a worker. Waiting for active workers."));
       break;
     }
   }
@@ -1411,13 +1413,14 @@ EncodeResult encode_large_mode_item(const AppConfig& cfg, FileLogger& logger,
   record_memory_diagnostics(failed, cfg, {}, resource_plan.memory_limit_bytes, estimate);
   if (stop_token.stop_requested()) {
     failed.canceled = true;
-    failed.message = "任务已取消。";
+    failed.message = awj::message("任务已取消。", "Canceled.");
     return failed;
   }
 
   const auto required_memory = estimate.bytes;
   if (resource_plan.memory_limit_bytes > 0 && required_memory > resource_plan.memory_limit_bytes) {
-    failed.message = awj::compat::format("AOM Grid 预估工作集 {} 超过内存预算 {}。",
+    failed.message = awj::message_format("AOM Grid 预估工作集 {} 超过内存预算 {}。",
+        "AOM Grid working set {} exceeds budget {}.",
         format_size(required_memory), format_size(resource_plan.memory_limit_bytes));
     return failed;
   }
@@ -1428,11 +1431,11 @@ EncodeResult encode_large_mode_item(const AppConfig& cfg, FileLogger& logger,
 
   try {
     if (!cfg.studio_large_action.empty() && cfg.studio_large_action != L"grid") {
-      failed.message = "大图编码仅支持 AOM Grid。";
+      failed.message = awj::message("大图编码仅支持 AOM Grid。", "Large image encoding requires AOM Grid.");
       return failed;
     }
     if (!item.decision.available_grid) {
-      failed.message = "当前构建没有可用的 AOM Grid 编码器。";
+      failed.message = awj::message("当前构建没有可用的 AOM Grid 编码器。", "AOM Grid is unavailable in this build.");
       return failed;
     }
     const auto target = target_dimensions_for_config(item.dimensions, cfg);
@@ -1442,7 +1445,8 @@ EncodeResult encode_large_mode_item(const AppConfig& cfg, FileLogger& logger,
         .mode = GridMode::auto_grid,
         .clamped_padding_enabled = large_cfg.experimental_clamped_grid_padding});
     if (!planned) {
-      failed.message = awj::compat::format("Grid 规划失败：{}", planned.error());
+      failed.message = awj::message_format("Grid 规划失败：{}",
+        "Grid planning failed. {}", planned.error());
       return failed;
     }
     large_cfg.avif_encoder = AvifEncoderMode::aom;
@@ -1452,14 +1456,14 @@ EncodeResult encode_large_mode_item(const AppConfig& cfg, FileLogger& logger,
     inherit_memory_diagnostics(result, failed);
     return result;
   } catch (const std::exception&) {
-    failed.message = "自动大图工作线程异常。";
+    failed.message = awj::message("自动大图工作线程异常。", "Large image worker failed.");
     return failed;
   } catch (...) {
-    failed.message = "自动大图工作线程异常：未知异常。";
+    failed.message = awj::message("自动大图工作线程异常：未知异常。", "Unknown large image worker error.");
     return failed;
   }
 
-  failed.message = "没有可用的大图自动处理方式。";
+  failed.message = awj::message("没有可用的大图自动处理方式。", "No processing mode available for this large image.");
   return failed;
 }
 
@@ -1481,10 +1485,10 @@ void mark_unstarted_results(std::vector<EncodeResult>& results, bool canceled,
     }
     if (canceled) {
       result.canceled = true;
-      set_result_message_noexcept(result, "任务已取消。");
+      set_result_message_noexcept(result, awj::message("任务已取消。", "Canceled."));
     } else if (worker_failed) {
       result.processed = true;
-      set_result_message_noexcept(result, "任务未启动：工作线程提前停止。");
+      set_result_message_noexcept(result, awj::message("任务未启动：工作线程提前停止。", "Worker stopped before starting the task."));
     }
   }
 }
@@ -1492,8 +1496,7 @@ void mark_unstarted_results(std::vector<EncodeResult>& results, bool canceled,
 }  // namespace pipeline_detail
 
 void print_line(std::string_view text) {
-  awj::compat::println("{}", text);
-  std::fflush(stdout);
+  write_cli_line(text);
 }
 
 void emit_progress(const ProgressCallback& progress,
@@ -1516,7 +1519,7 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
       const BatchSummary summary{.canceled_count = pipeline_detail::count_to_int_saturated(total),
                                  .canceled = true, .exit_code = 130};
       emit_progress(progress, BatchProgress{.kind = BatchEventKind::summary,
-          .total = total, .summary = summary, .text = "已取消，未启动后续分析或编码。"});
+          .total = total, .summary = summary, .text = awj::message("已取消，未启动后续分析或编码。", "Canceled before analysis or encoding.")});
       return summary;
     };
     if (stop_token.stop_requested())
@@ -1531,14 +1534,14 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
     if (!cfg.studio_queue_manifest.empty() &&
         !cfg.studio_large_action.empty()) {
       return awj::compat::unexpected{
-          "Studio 队列 manifest 不能与手动大图 worker 同时使用。"};
+          awj::message("Studio 队列 manifest 不能与手动大图 worker 同时使用。", "Invalid Studio queue manifest.")};
     }
     if (!cfg.studio_large_action.empty()) {
       if (auto valid = validate_config(cfg); !valid) {
         return awj::compat::unexpected{valid.error()};
       }
       if (cfg.output_format != OutputFormat::avif) {
-        return awj::compat::unexpected{"Studio 大图 worker 仅支持 AVIF 输出。"};
+        return awj::compat::unexpected{awj::message("Studio 大图 worker 仅支持 AVIF 输出。", "The large image worker accepts only one input.")};
       }
       const auto memory_status = cfg.unlock_memory_limit || cfg.memory_limit_bytes != 0
           ? MemoryStatus{} : current_memory_status();
@@ -1556,7 +1559,8 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
       std::error_code file_ec;
       const auto bytes = std::filesystem::file_size(cfg.input_path, file_ec);
       if (file_ec) {
-        return awj::compat::unexpected{awj::compat::format("读取文件大小失败: {}；系统错误：{}。",
+        return awj::compat::unexpected{awj::message_format("读取文件大小失败: {}；系统错误：{}。",
+        "Failed to read file size for {}. System error {}.",
                                            display_path_for_user(cfg.input_path),
                                            file_ec.message())};
       }
@@ -1567,12 +1571,12 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
           if (stop_token.stop_requested()) return canceled_preflight(1);
           return awj::compat::unexpected{animated.error()};
         }
-        if (*animated) return awj::compat::unexpected{"保留动画时不能使用静态 Grid。"};
+        if (*animated) return awj::compat::unexpected{awj::message("保留动画时不能使用静态 Grid。", "Static Grid is unavailable for animation.")};
       }
       auto decision = classify_large_image(*dimensions, grid_action);
       decision.klass = LargeImageClass::large_mode_required;
       if (decision.reason == LargeImageReason::none) {
-        decision.reason_text = "Studio 手动大图 worker。";
+        decision.reason_text = awj::message("Studio 手动大图 worker。", "Studio large image worker requires Grid.");
       }
       auto item = BatchLargeImageItem{
           .file = ImageFile{.index = 0, .path = cfg.input_path, .bytes = bytes},
@@ -1646,8 +1650,9 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
                                     .completed = 1,
                                     .total = 1,
                                     .summary = summary,
-                                    .text = awj::compat::format("{}：成功 {}，失败 {}，取消 {}。",
-                                                        canceled ? "已取消" : "完成",
+                                    .text = awj::message_format("{}：成功 {}，失败 {}，取消 {}。",
+        "{}. Succeeded {}, failed {}, canceled {}.",
+                                                        canceled ? awj::message("已取消", "Canceled") : awj::message("完成", "Completed"),
                                                         summary.ok_count,
                                                         summary.failed_count,
                                                         summary.canceled_count)});
@@ -1695,7 +1700,8 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
     if (cfg.write_log && !logger.enabled()) {
       pipeline_detail::best_effort([&] {
         const auto text =
-            awj::compat::format("[WARN] 日志写入失败: {}", logger.last_error());
+            awj::message_format("[WARN] 日志写入失败: {}",
+        "[WARN] Failed to write log. {}", logger.last_error());
         emit_progress(progress, BatchProgress{.kind = BatchEventKind::warning,
                                               .text = text});
       });
@@ -1706,12 +1712,12 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
             progress,
             BatchProgress{
                 .kind = BatchEventKind::message,
-                .text = "未找到图片。支持: "
+                .text = awj::message("未找到图片。支持: "
                         "jpg, jpeg, jpe, jfif, png, webp, bmp, dib, rle, "
                         "tif, tiff, gif, jxl, avif, awsraw, dng, cr2, cr3, "
                         "nef, arw, rw2, orf, raf, pef, srw, x3f, 3fr, erf, "
                         "kdc, mrw, raw, heic, heif, jxr, wdp, hdp。"
-                        "请确认输入目录中有支持格式的文件。"});
+                        "请确认输入目录中有支持格式的文件。", "No images found. Check the input path and supported formats.")});
       });
       return BatchSummary{.exit_code = 0};
     }
@@ -1720,9 +1726,9 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
         awj::compat::ranges::count_if(files, &ImageFile::extension_disambiguated);
     if (disambiguated_count > 0) {
       pipeline_detail::best_effort([&] {
-        const auto text = awj::compat::format(
-            "[WARN] 同名不同扩展: {} 个输入会自动保留源扩展名，"
+        const auto text = awj::message_format("[WARN] 同名不同扩展: {} 个输入会自动保留源扩展名，"
             "例如 1.jpg.avif / 1.bmp.avif",
+        "[WARN] Keeping source extensions for {} conflicting names, e.g. 1.jpg.avif / 1.bmp.avif",
             disambiguated_count);
         logger.warn(text);
         emit_progress(progress, BatchProgress{.kind = BatchEventKind::warning,
@@ -1745,7 +1751,8 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
     if (stop_token.stop_requested()) return canceled_preflight(files.size());
     pipeline_detail::best_effort([&] {
       const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - probe_started).count();
-      const auto text = awj::compat::format("尺寸与内存分析完成：{} 个文件，计算线程预算 {}，耗时 {:.3f}s。",
+      const auto text = awj::message_format("尺寸与内存分析完成：{} 个文件，计算线程预算 {}，耗时 {:.3f}s。",
+        "Analysis complete. {} files, {} threads, {:.3f}s.",
           files.size(), cfg.max_jobs, seconds);
       logger.info(text);
       emit_progress(progress, BatchProgress{.kind = BatchEventKind::message,
@@ -1776,16 +1783,16 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
           BatchProgress{
               .kind = BatchEventKind::message,
               .total = files.size(),
-              .text = awj::compat::format(
-                  "共 {} 个文件；普通 {}，内存超限 {}，Grid "
+              .text = awj::message_format("共 {} 个文件；普通 {}，内存超限 {}，Grid "
                   "{}。共享任务槽位 {}，全局计算线程预算 {}，"
                   "按阶段与实际内存动态分配，内存限制 {}。",
+        "{} files, {} regular, {} over budget, {} Grid. {} task slots, {} threads, memory limit {}.",
                   files.size(), classified->ordinary.size(),
                   classified->memory_rejected.size(),
                   classified->large_mode.size(), worker_slots,
                   resource_plan.global_thread_budget,
                   resource_plan.memory_limit_bytes == 0
-                      ? std::string{"未限制"}
+                      ? std::string{awj::message("未限制", "unlimited")}
                       : format_size(resource_plan.memory_limit_bytes))});
     });
 
@@ -1793,9 +1800,9 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
     try {
       results.resize(files.size());
     } catch (const std::bad_alloc&) {
-      return awj::compat::unexpected{"批处理结果列表内存不足。"};
+      return awj::compat::unexpected{awj::message("批处理结果列表内存不足。", "Insufficient memory for batch results.")};
     } catch (const std::length_error&) {
-      return awj::compat::unexpected{"批处理结果列表数量超过运行时限制。"};
+      return awj::compat::unexpected{awj::message("批处理结果列表数量超过运行时限制。", "Too many batch results.")};
     }
     for (const auto& image : files) {
       results[image.index] =
@@ -1811,7 +1818,7 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
                        .speed = cfg.speed.value_or(-1),
                        .quality_overridden_by_visual_quality =
                            cfg.visual_quality.has_value(),
-                       .message = "未处理。"};
+                       .message = awj::message("未处理。", "Pending.")};
       pipeline_detail::clear_unstarted_execution_metrics(results[image.index]);
     }
     const auto record_classified = [&](const pipeline_detail::ClassifiedImageFile& image) {
@@ -1838,7 +1845,8 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
       auto& result = results[image.file.index];
       result.processed = true;
       result.message = image.preflight_error.empty()
-          ? awj::compat::format("估算工作集 {} 超过内存限制 {}，未启动编码。",
+          ? awj::message_format("估算工作集 {} 超过内存限制 {}，未启动编码。",
+        "Estimated working set {} exceeds memory limit {}. Encoding skipped.",
                       format_size(image.estimated_bytes),
                       format_size(configured_memory_limit))
           : image.preflight_error;
@@ -1928,7 +1936,7 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
     bool csv_write_failed = false;
     if (original_total_incomplete || output_total_incomplete) {
       try {
-        logger.warn("体积汇总不可用，压缩率未统计。");
+        logger.warn(awj::message("体积汇总不可用，压缩率未统计。", "Total size unavailable."));
       } catch (...) {
       }
     }
@@ -1966,17 +1974,19 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
     try {
       std::string summary_report;
       if (cfg.write_summary) {
-        summary_report = "，报告 log/summery.csv";
+        summary_report = awj::message("，报告 log/summery.csv", ", report log/summery.csv");
         if (csv_write_failed) {
-          summary_report += "，报告写入失败";
+          summary_report += awj::message("，报告写入失败", ", failed to write report");
         }
       }
       const auto volume_incomplete =
           original_total_incomplete || output_total_incomplete;
       const auto volume_text =
           volume_incomplete
-              ? awj::compat::format("体积 {} -> 未统计", format_size(original_total))
-              : awj::compat::format("体积 {} -> {} ({:.1f}%)",
+              ? awj::message_format("体积 {} -> 未统计",
+        "Size {} -> unknown", format_size(original_total))
+              : awj::message_format("体积 {} -> {} ({:.1f}%)",
+        "Size {} -> {} ({:.1f}%)",
                             format_size(original_total),
                             format_size(output_total), total_ratio * 100.0);
       emit_progress(
@@ -1986,26 +1996,26 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
               .completed = completed.load(),
               .total = files.size(),
               .summary = summary,
-              .text = awj::compat::format(
-                  "{}：成功 {}，失败 {}，取消 {}，大图模式 {}{}；{}{}",
-                  canceled ? "已取消" : "完成", ok_count, failed_count,
+              .text = awj::message_format("{}：成功 {}，失败 {}，取消 {}，大图模式 {}{}；{}{}",
+        "{}. Succeeded {}, failed {}, canceled {}, large images {}{}. {}{}",
+                  canceled ? awj::message("已取消", "Canceled") : awj::message("完成", "Completed"), ok_count, failed_count,
                   canceled_count, classified->large_mode.size(),
                   classified->large_mode.empty() ? std::string{}
-                                                 : "（已自动处理）",
+                                                 : awj::message("（已自动处理）", " (automatic)"),
                   volume_text, summary_report)});
     } catch (...) {
     }
     return summary;
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"批处理运行内存不足，程序已安全退出。"};
+    return awj::compat::unexpected{awj::message("批处理运行内存不足，程序已安全退出。", "Insufficient memory during batch processing.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"批处理运行数据超过运行时限制，程序已安全退出。"};
+    return awj::compat::unexpected{awj::message("批处理运行数据超过运行时限制，程序已安全退出。", "Batch data exceeds the runtime limits.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"批处理运行文件系统访问失败，程序已安全退出。"};
+    return awj::compat::unexpected{awj::message("批处理运行文件系统访问失败，程序已安全退出。", "Filesystem access failed during batch processing.")};
   } catch (const std::exception&) {
-    return awj::compat::unexpected{"批处理运行时异常，程序已安全退出。"};
+    return awj::compat::unexpected{awj::message("批处理运行时异常，程序已安全退出。", "Unexpected batch processing error.")};
   } catch (...) {
-    return awj::compat::unexpected{"未知异常，程序已安全退出。"};
+    return awj::compat::unexpected{awj::message("未知异常，程序已安全退出。", "Unexpected error.")};
   }
 }
 
@@ -2030,7 +2040,8 @@ int run_pipeline(const AppConfig& cfg,
     if ((!cfg.studio_queue_manifest.empty() || !cfg.studio_cancel_event_name.empty())) {
       print_line(awj::compat::format("@AWJ-STUDIO/1 FRAME {} {} {}", item, completed, total));
     } else {
-      print_line(awj::compat::format("动画 {}: 帧 {}/{}", item + 1, completed, total));
+      print_line(awj::message_format("动画 {}: 帧 {}/{}",
+        "Animation {}, frame {}/{}", item + 1, completed, total));
     }
     if (cfg.frame_progress) cfg.frame_progress(item, completed, total);
   };
@@ -2059,7 +2070,8 @@ int run_pipeline(const AppConfig& cfg,
             print_line(awj::compat::format("@AWJ-STUDIO/1 OUTPUT {} {}", event.result.index, encoded));
           }
           print_line(awj::compat::format("@AWJ-STUDIO/1 ITEM {} {} {} {}",
-                                 event.result.index, status, event.completed,
+                                 event.result.index, status == 'D' && event.result.requested_visual_quality &&
+                                     !event.result.visual_quality_target_met ? 'W' : status, event.completed,
                                  event.total));
           if (event.kind == BatchEventKind::item_finished) {
             const auto microseconds = [](double seconds) -> std::int64_t {
@@ -2092,7 +2104,7 @@ int run_pipeline(const AppConfig& cfg,
             event.kind == BatchEventKind::item_finished && event.result.ok &&
             !event.result.skipped && !event.result.message.empty() &&
             event.result.message != "OK") {
-          awj::compat::println(stderr, "[WARN] {}", event.result.message);
+          write_cli_line("[WARN] " + event.result.message, true);
           std::fflush(stderr);
         }
         if (!event.text.empty()) {

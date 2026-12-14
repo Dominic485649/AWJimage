@@ -1,24 +1,20 @@
-# AWJimage 1.3.6 C ABI SDK
+# AWJimage C ABI SDK
 
-本 SDK 接收其他软件主动提交的图像帧，直接处理 CPU 内存、Windows D3D11 纹理、共享内存槽位或二进制帧流。它不附带录屏选择器、WGC capture session、视频播放器或完整 FFmpeg 解码器，也不能无侵入读取任意软件的私有内存。“任何软件”指能够按平台 C ABI 和资源所有权契约集成 SDK 的软件，不等于支持未知像素布局或任意地址。
+AWJ 的 SDK 可以直接接收内存里的帧，把编码结果交回调用方。单张图片用 `awj_encode`，已有完整图片文件的字节可用 `awj_transcode_image`。需要连续传帧时，参见下文的 `awj-stream`。桌面应用的单帧 scRGB 管道另有[命令行示例](cli.md#单帧-scrgb-管道)。
 
-**公共接口只有 C ABI。** C++ 调用方也包含同一套 C 头；没有另一套 C++ ABI、`awj.hpp` 或导出的 C++ 封装。内部保持 C++23，私有 modules/BMI 不进入 SDK 消费接口。C99、C++11 和 C++17 调用方使用同一公共 C 接口，并匹配目标 OS、架构、C 结构布局和调用约定。
+C99、C++11 和 C++17 调用方都使用 `awj/awj.h`。1.5.0 新增 `AWJ_CODEC_JPG`，数值仍为 4。旧名 `AWJ_CODEC_JPEGLI` 保留为别名，`AWJ_ABI_VERSION` 仍为 1。请使用与目标系统、架构、结构布局和调用约定相符的 SDK。
 
-本项目继续适用现有 AGPL-3.0；库化和 C ABI 不会自动给予闭源软件链接/分发的许可豁免。第三方许可证见 `LICENSE`、`THIRD_PARTY_NOTICES.txt` 和 `licenses/`。各目标平台的动态 SDK 通过独立归档分发，下载与校验文件随同一版本 Release 提供。
+SDK 和桌面程序分包提供。许可证见 `LICENSE`，第三方许可见 `THIRD_PARTY_NOTICES.txt` 和 `licenses/`。
 
-## 平台与当前边界
+## 选择平台
 
-| 目标 | 当前阶段 |
+| 平台 | 支持范围 |
 | --- | --- |
-| Windows x64，MSVC cl.exe | 应用与完整五编码器 SDK 使用微软编译器及静态 MSVC runtime；Release 优化、IPO/LTO 与实际验收记录随包保存 |
-| Windows C ABI 调用方 | MSVC 和 clang-cl 可作为独立消费者；调用方编译器不等同于 SDK 的生产编译器 |
-| D3D11 | WARP 测试覆盖回读、严格模式、映射借用、池背压；共享 NT/keyed mutex 子项独立记录是否通过或跳过 |
-| 真实 WGC、物理 GPU HDR、跨设备共享 | 未验证；WARP 不替代这些结果 |
-| FFmpeg | 可选桥接，按精确 libavutil 头版本构建；Windows DLL 与 Linux `.so` 分别验证，不混用证据；未验证实际 D3D11 解码会话 |
-| Linux x86_64，WSL Clang 23 | 1.3.1 使用独立原生 Clang23 构建；保留匿名共享内存、FFmpeg、帧流与只读页适配，执行记录随包保存 |
-| HMOS ARM64/API26，WSL Clang23 + Native26.0.0.105 | 自 1.3.5 起以正式交叉构建验收发行完整 CPU C ABI SDK；目标头与原始静态 libc++15004/ABI1/__n1 配对，核对目标程序及消费者链接、导出与归档；真机加载与执行未验证 |
+| Windows x64 | MSVC 构建。CPU 帧、共享内存、D3D11 纹理和可选的 FFmpeg 帧桥接 |
+| Linux x86_64 | Clang 23 构建。CPU 帧、匿名共享内存、帧流和可选的 FFmpeg 帧桥接 |
+| HMOS ARM64 / API 26 | 交叉编译的 CPU 编码库。验证范围包括目标程序链接、导出和归档，尚未验证真机加载和运行 |
 
-1.3.0 已纳入固定的 1.2.6。开发主线采用 `main`，历史版本通过 tag 保留；旧 `master` 兼容入口已取消，不再维护双分支同步。正式包由同一干净源码提交构建，应用与 SDK 独立分发。
+WARP 测试可以检查 D3D11 回读、映射和资源池行为。实际显卡上的 HDR 采集、跨设备纹理共享及 FFmpeg 硬件解码需要在目标环境另做验证。
 
 ## 复制与无文件保证
 
@@ -40,7 +36,7 @@
 
 ## 构建与安装
 
-Windows 可运行 `scripts/build-sdk.ps1`；默认构建独立 SDK，不构建 GUI/Slint、更新器、libarchive/sodium。依赖、下载、安装缓存、临时文件和构建树都位于当前 worktree 的 `build/`，不复用 1.2.6 的可变构建树，不修改系统工具链。
+在 Windows 上用 `scripts/build-sdk.ps1` 可以单独构建 SDK。缓存、安装目录和编译文件都在当前工作目录的 `build/` 下。
 
 ```bash
 pwsh -NoProfile -File scripts/build-sdk.ps1 -BuildDirectory build/sdk-native-msvc
@@ -58,7 +54,7 @@ pwsh -NoProfile -File scripts/build-sdk.ps1 -BuildDirectory build/sdk-native-msv
 
 视觉质量分析固定使用 CPU，不需要 FXC/DXC/Vulkan shader 构建依赖；D3D11 帧导入独立于指标计算。
 
-Linux 1.3.1 应用与 SDK 使用本项目 WSL 原生文件系统中的 Clang23。当前实际版本为 Ubuntu Clang 23.1.5 时间戳快照，完整 banner 与编译器摘要写入证据，不作为上游稳定版版本声明。桌面完整编码核心保持 C++23 标准设施，配置阶段执行实际编译及最终链接探针；不能仅凭编译器版本推断支持。Linux Release SDK 私有静态链接 C++ 运行库，并精确隐藏非 C API 符号；调用方可独立选择 C/C++ 编译器和标准库。目标系统仍须满足实际 ELF 依赖，本次与已发布 1.3.0 SDK 对照的最高 glibc 需求均为 2.38。部署范围还受共享内存所需内核能力约束，不表示支持任意发行版或 libc。
+Linux 版采用 Clang 23 和 libc++。发布包私有静态链接 C++ 运行库，仅导出公共 C 接口。调用方可以使用自己的 C 或 C++ 编译器和标准库。部署前请核对目标系统的 ELF 依赖和内核能力，尤其是下文的共享内存要求。
 
 只安装本 SDK 的组件，避免同时安装第三方依赖的内部包：
 
@@ -98,19 +94,9 @@ bash scripts/build-hmos-sdk.sh --work-root "$HOME/AWJimage" --native-sdk "$AWJ_O
 
 OHOS 私有兼容层使用固定 tl::expected 与 fmt，补齐实际使用的 expected、宽字符 UTC 格式化、有限 ranges 算法、共享轮询取消状态及 join 型 worker。桌面保留标准实现；错误赋值先拥有目标 string 类型，worker 的内存失败记录不二次分配，全部 join 后才翻译错误。私有依赖不安装为公共 C++ 接口，许可及固定源码摘要随源码保留。
 
-HMOS 安装仅提供 awj.h、真正的 libawj_sdk.so、CMake package、示例和许可；保持 C ABI v1，CPU 编码覆盖 PNG/JPEGli/WebP/AVIF/JXL。D3D11、桌面 SHM、GPU 指标、FFmpeg 桥接及流 CLI 在本 profile 关闭。ArkTS Node-API、PixelMap/NativeBuffer 和 HAP 收集加载另行验证，不能由 `.so` 链接成功推断。
+HMOS 安装仅提供 awj.h、真正的 libawj_sdk.so、CMake package、示例和许可；保持 C ABI v1，CPU 编码覆盖 PNG/JPG/WebP/AVIF/JXL。D3D11、桌面 SHM、GPU 指标、FFmpeg 桥接及流 CLI 在本 profile 关闭。ArkTS Node-API、PixelMap/NativeBuffer 和 HAP 收集加载另行验证，不能由 `.so` 链接成功推断。
 
-自 **1.3.5 起，HMOS 采用正式交叉构建发行**，不再把真机测试、目标消费者执行或 loader 运行作为发布前置条件。Windows/Linux 的实际运行验收保持不变。HMOS 仍须从同一干净精确 tag 真实构建，核对可信 Clang23、Native 输入与静态运行库、完整五编码器、七个目标程序、三个回解包消费者的交叉链接、精确 C 导出、完整许可和归档往返摘要。
-
-HMOS 回执使用 `kind=sdk`、`mode=formal`、`status=cross-linked`、`validation_tier=cross-build`；`target_execution`、`target_loader` 均为 `not-run`。包内 `VALIDATION.txt` 说明这一验收层级，构建证明和消费者链接报告分别绑定源码、实际库与链接产物。不能用宿主 JUnit 或伪造的目标运行通过字段代替交叉构建证据，也不能将此包描述成已通过真机验证。
-
-#### 1.3.5 之前的 HMOS 历史规则
-
-以下保留旧版范围说明；其中的真机前置门禁和逐版本预览例外只适用于当时版本，不覆盖上述 1.3.5 起的新政策。
-
-正式 HMOS 包要求真实华为目标或匹配官方运行环境的消费者、完整 SDK 测试及加载证据，并绑定本次库、源码、系统 build 和原始日志。Linux 宿主测试、普通 Linux QEMU 和交叉链接都不能替代；缺少目标执行证据时保留本地候选，阻止承诺正式目标支持的发布。
-
-**1.3.1、1.3.3 和 1.3.4 的 HMOS 组件均经用户分别明确选择，以交叉构建预览交付**，Windows/Linux 产物保持正式范围；其他版本不自动继承此例外。预览完成七个目标测试程序与三个安装消费者的交叉链接、原 Native 输入、ELF、导出与归档审计；真机加载、编码和 loader 验证待目标环境完成。包内 `PREVIEW.txt` 和 `SDK-BUILD.json` 记录 `cross-build-preview`、`target_execution=not-run` 与 `target_loader=not-run`，不提供伪造的 JUnit/目标运行通过记录。原正式 HMOS 入口继续保留真实执行门禁。
+HMOS 包内的 `VALIDATION.txt` 说明交叉构建的验证范围。链接测试覆盖目标程序和安装包消费者。真机加载、编码及应用打包需要在目标平台另行验证。
 
 ## 公共 C ABI 与生命周期
 
@@ -148,16 +134,16 @@ HMOS 回执使用 `kind=sdk`、`mode=formal`、`status=cross-linked`、`validati
 
 `awj_encode` 与文件转换共用呈现策略。外部软件传入的单帧 HDR 仍视为单层。
 
-带有 `AWJ_CAP_ENCODED_IMAGES` 的构建可用 `awj_transcode_image` 直接提交含 ISO 21496-1 增益图的 JPEG、静态 HEIF 或 AVIF 字节。调用在内存中同步解码和编码。调用方需保留输入至返回，使用 `awj_result_release` 释放结果。双层输出使用与桌面文件转换相同的呈现策略。读取无 ICC、无色彩标记的 HEIF 或静态 AVIF 时，可将 `assume_untagged_srgb` 设为 `1` 明确采用 sRGB。混合 AVIF 按原始码流位置区分独立主图与借用序列采样的封面。独立主图走静态输出。纯序列输出 AVIF 或 WebP 时保留动画，输出 PNG、JPEGli 或 JXL 时处理首帧。
+带有 `AWJ_CAP_ENCODED_IMAGES` 的构建可用 `awj_transcode_image` 直接提交含 ISO 21496-1 增益图的 JPEG、静态 HEIF 或 AVIF 字节。调用在内存中同步解码和编码。调用方需保留输入至返回，使用 `awj_result_release` 释放结果。双层输出使用与桌面文件转换相同的呈现策略。读取无 ICC、无色彩标记的 HEIF 或静态 AVIF 时，可将 `assume_untagged_srgb` 设为 `1` 明确采用 sRGB。混合 AVIF 按原始码流位置区分独立主图与借用序列采样的封面。独立主图走静态输出。纯序列输出 AVIF 或 WebP 时保留动画，输出 PNG、JPG 或 JXL 时处理首帧。
 
-| 单帧输入 | PNG / JXL / AVIF | JPEGli | WebP |
+| 单帧输入 | PNG / JXL / AVIF | JPG | WebP |
 | --- | --- | --- | --- |
 | SDR | SDR 单层，不增加 Gain Map | 普通 SDR JPEG | SDR 单层 |
 | 有明确颜色解释的 HDR | HDR 单层，不增加 Gain Map | 自动高光滚降生成 SDR 底图，再用 ISO Gain Map 保留 HDR | 自动高光滚降为 SDR 单层 |
 
 高光滚降复用 libplacebo spline tone mapping 与 perceptual gamut mapping，不以截断高光或改标签替代像素处理。JPEG 的 SDR 底图不单独宣称保留完整 HDR；HDR 由增益图重建。颜色／位深转换仍可能分配工作存储，不改变复制诊断与 owner 生命周期合同。格式只支持 SDR 不构成自动转换的失败理由；无效颜色、损坏输入、明确不支持的 lossless/visual-quality 组合、预算和取消仍按既有状态码报告。
 
-完整文件转换可保留原有真实 SDR/HDR 两端：JXL/AVIF 使用 HDR 主图与重建原 SDR 的 Gain Map，JPEG 复用原 SDR 底图与 HDR Gain Map。没有不同动态范围端点时不增加双呈现，JPEG 的单 HDR 例外除外。详细规则见 [Gain Map 与自动呈现](gain-map-animation.md)。
+当输入文件同时有 SDR 和 HDR 两种呈现时，默认的 JPG 使用 SDR 底图，AVIF 和 JXL 使用 HDR 主图。桌面应用还可以选择增益图的大小、强制生成或关闭。详见[增益图说明](hdr.md)。
 
 ## WGC / D3D11
 
@@ -181,7 +167,7 @@ context 必须开启 D3D 多线程保护，或调用方用 `AWJ_D3D11_CALLER_SER
 
 D3D11 硬件帧走平台适配器，保持 AVBufferRef 到资源使用结束；其他未实现的硬件格式返回 UNSUPPORTED，不把 opaque `data` 当 CPU 指针或静默调用硬件下载。
 
-验证用的用户 FFmpeg 是 `--enable-gpl --enable-nonfree` 运行库，**不在 SDK 开发包中再分发**。普通原版 FFmpeg CLI 也不会自动采用本 SDK 的共享槽位协议。
+SDK 包不附带 FFmpeg 运行库。常规 FFmpeg 命令可以通过管道向 `awj-stream` 传递原始帧。使用共享内存槽位需要调用方接入下面的接口。
 
 ## 共享内存
 
@@ -209,7 +195,7 @@ D3D11 硬件帧走平台适配器，保持 AVBufferRef 到资源使用结束；�
 ffmpeg -f lavfi -i testsrc=size=640x360:rate=1 -frames:v 2 -pix_fmt rgba -f rawvideo pipe:1 | awj-stream --raw rgba8 640 360 --color 1 13 0 1 --codec png --lossless > frames.awjres
 ```
 
-已知单帧 WGC FP16 原始流可用 `--raw rgba16f W H --color 1 8 0 1 --reference-white 80 --alpha straight --single`。原有 `AWJ --stdin-wgc-rgba16f WxH -o <目录>` 语法仍在：直接在接收缓冲内编码，不再创建临时 `.awsraw`；它复用与 SDK 相同的 `NativeBackend::encode_memory` 核心并保留原应用参数决策，只有显式最终文件 sink 写盘。该内存分支不生成文件日志/summary，也不提供“原输入文件”的 SHA-256 命名模板。
+单帧可用 `AWJ --stdin-scrgb 2560x1600 --in-range hdr -f avif -o -`。反向使用 `AWJ -i input.jxr --stdout-scrgb`。连续帧由 `awj-stream` 处理，裸流示例为 `--raw rgba16f W H --color 1 8 0 1 --reference-white 80 --alpha straight --single`。
 
 ### AWJFRM1 输入
 
@@ -236,14 +222,8 @@ payload 是各平面逐行的有效像素字节，再附 ICC，不传 padding。
 
 固定 40 字节头：0=`AWJRES1\0`，8=version u32(1)，12=header_size u32(40)，16=frame_id u64，24=codec u32，28=reserved u32(0)，32=encoded_size u64；随后紧跟对应长度的完整编码结果。失败走非零退出码/stderr，不输出伪造成功结果。
 
-## 验证、证据与交付
+## 安装后的检查
 
-`awj_sdk_validation` 只构建 SDK 和受影响的定向检查，不运行更新器/UI 全量回归。测试覆盖公共 C/C++ 消费、布局/owner/队列/协议、真实跨进程 SHM 和异常退出、WARP、真实 libavutil、五种编码器内存回读、只读页、负 stride、常见 RGB/YUV、FP16 和 CPU 视觉质量。
+先用安装目录中的公共头文件和库编译示例。Windows 用 `scripts/verify-sdk-exports.ps1` 检查 DLL 导出，Linux 使用 `scripts/verify-sdk-exports.cmake`。桌面版还可运行 `awj-stream` 的单帧和多帧示例，核对输入长度、截断处理和输出格式。
 
-Windows 的 `tests/sdk_stream_cli_tests.ps1` 用真实 FFmpeg 子进程、内存 stdin/stdout 验证多帧结果、原生单帧码流、截断和旧 WGC 分支。Linux 配置 `AWJ_SDK_FFMPEG_TEST_CLI` 后注册 `sdk_stream_cli`，用原生 FFmpeg 及二进制校验器覆盖多帧、单帧 PNG 和截断拒绝。检查测试工作目录不产生输入中间文件，但这不等于系统级全进程文件 I/O 跟踪。
-
-安装后独立 C99/C++11 项目消费；`scripts/verify-sdk-exports.ps1` 从实际安装公共头生成精确白名单并核对 DLL，Linux 对应 `scripts/verify-sdk-exports.cmake` 核对 ELF，不能只检查 `awj_` 前缀。构建证据记录源码指纹/每文件哈希、工具链、配置、原始日志、测试与产物 SHA-256；不把先前测试当本次重跑。
-
-正式 SDK 独立提供 `AWJ_SDK_Win_x64.zip` 与 `AWJ_SDK_Linux_x64.tar.gz`，同一 Release 附对应源码和 `SHA256SUMS`。`SDK-BUILD.json` 记录版本、C ABI、源码提交、归一化指纹与编译器；`scripts/package-sdk-release.cmake` 校验干净 tag、实际库和测试记录，并在归档回解位置执行精确导出、C99/C++11 消费者及流工具验证。Linux 流工具使用相对安装 RPATH 查找包内 SDK。
-
-历史开发交付保留在各工作根的 `bin/1.3.0/dev/<构建标识>/`，Windows 汇总目录仍保留其原始证据。复制记录不等于在新路径重新验证；真实 HarmonyOS、WGC/物理 HDR GPU 等范围按平台表和对应验收记录分别说明。
+按平台选择 `AWJ_SDK_Win_x64.zip`、`AWJ_SDK_Linux_x64.tar.gz` 或 `AWJ_SDK_HMOS_arm64_api26.tar.gz`。用同版本的 `SHA256SUMS` 核对下载内容。对应源码和 SDK 的打包流程见[发布指南](release.md)。

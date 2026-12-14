@@ -32,12 +32,13 @@ awj::shell_context_menu::MenuParams make_params(bool avif_png) {
   }
   params[0].install_avif_png_command = avif_png;
   params[0].avif_encoder_index = 1;
-  params[0].avif_color_representation_index = 1;
+  params[0].color_representation_index = 1;
   params[0].chroma_index = 3;
   params[0].alpha_policy_index = 0;
   params[3].jpegli_progressive_index = 2;
   params[3].jpegli_optimize_huffman = false;
-  params[3].jpegli_xyb = true;
+  params[3].color_representation_index = 2;
+  params[3].gainmap_index = 6;
   return params;
 }
 
@@ -126,7 +127,7 @@ int main() {
       !contains(avif_command, L"--format avif") ||
       !contains(avif_command, L"--collision number") ||
       !contains(avif_command, L"--avif-encoder aom") ||
-      !contains(avif_command, L"--avif-color-representation source") ||
+      !contains(avif_command, L"--color source") ||
       !contains(avif_command, L"--chroma 420") ||
       !contains(avif_command, L"--alpha force") ||
       !avif_command.ends_with(L"-i \"%1\" %*")) {
@@ -135,8 +136,8 @@ int main() {
     const auto avif_png_command = build_convert_command_line(exe, L"avif", params_with_png[0], true);
     auto mono_params = params_with_png[0]; mono_params.chroma_index = 4;
     const auto mono_command = build_convert_command_line(exe, L"avif", mono_params, false);
-    if (!contains(mono_command, L"--chroma 400") || contains(mono_command, L"--avif-animation-tune") ||
-        contains(mono_command, L"--avif-animation-keyframe")) return fail("UI shell monochrome/automatic animation semantics incorrect.");
+    if (!contains(mono_command, L"--chroma 400") || contains(mono_command, L"--animation-tune") ||
+        contains(mono_command, L"--keyframe")) return fail("UI shell monochrome/automatic animation semantics incorrect.");
   if (!contains(avif_png_command, L"--append-png-suffix")) {
     return fail("AVIF.png command did not include suffix switch");
   }
@@ -147,16 +148,16 @@ int main() {
   const auto resource_command = build_convert_command_line(exe, L"avif", resource_params);
   if (!contains(resource_command, L"--visual-quality 85") ||
       !contains(resource_command, L"--threads 3") ||
-      !contains(resource_command, L"--memory-limit 4GiB"))
+      !contains(resource_command, L"--memory 4GiB"))
     return fail("special menu resource options missing");
   const auto png_command = build_convert_command_line(exe, L"png", params_with_png[4]);
   if (!contains(png_command, L"--quality 73") || contains(png_command, L"--speed") ||
-      !contains(png_command, L"--bit-depth 10")) {
+      !contains(png_command, L"--depth 10")) {
     return fail("PNG shell command format-specific options changed");
   }
   const auto webp_command = build_convert_command_line(exe, L"webp", params_with_png[1]);
   if (!contains(webp_command, L"--quality 73") ||
-      !contains(webp_command, L"--bit-depth 10") ||
+      contains(webp_command, L"--depth") ||
       !contains(webp_command, L"--speed 6") ||
       contains(webp_command, L"--chroma")) {
     return fail("WebP shell command format-specific options changed");
@@ -164,17 +165,18 @@ int main() {
   const auto jxl_command = build_convert_command_line(exe, L"jxl", params_with_png[2]);
   if (!contains(jxl_command, L"--quality 73") ||
       !contains(jxl_command, L"--speed 6") ||
-      contains(jxl_command, L"--bit-depth")) {
+      !contains(jxl_command, L"--depth 10")) {
     return fail("JXL shell command format-specific options changed");
   }
-  const auto jpgli_command = build_convert_command_line(exe, L"jpgli", params_with_png[3]);
-  if (!contains(jpgli_command, L"--quality 73") ||
-      !contains(jpgli_command, L"--bit-depth 10") ||
-      !contains(jpgli_command, L"--chroma auto") ||
-      !contains(jpgli_command, L"--jpegli-progressive-level 2") ||
-      contains(jpgli_command, L"--no-jpegli-optimize-huffman") ||
-      !contains(jpgli_command, L"--jpegli-xyb") ||
-      contains(jpgli_command, L"--speed")) {
+  const auto jpg_command = build_convert_command_line(exe, L"jpg", params_with_png[3]);
+  if (!contains(jpg_command, L"--quality 73") ||
+      contains(jpg_command, L"--depth") ||
+      !contains(jpg_command, L"--gainmap force-full") ||
+      !contains(jpg_command, L"--chroma auto") ||
+      !contains(jpg_command, L"--jpg-progressive 2") ||
+      contains(jpg_command, L"--no-huffman") ||
+      !contains(jpg_command, L"--color xyb") ||
+      contains(jpg_command, L"--speed")) {
     return fail("JPG shell command format-specific options changed");
   }
 

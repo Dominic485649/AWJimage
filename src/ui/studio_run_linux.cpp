@@ -85,7 +85,7 @@ int normalized_linux_chroma_index(int format_index, int chroma_index,
                                   int representation_index) noexcept {
   return awj::normalize_chroma_selection_index(
       linux_output_format_from_index(format_index), chroma_index,
-      static_cast<awj::AvifColorRepresentation>(std::clamp(representation_index, 0, 2)));
+      static_cast<awj::ColorRepresentation>(std::clamp(representation_index, 0, 2)));
 }
 
 struct LinuxMenuParams {
@@ -93,12 +93,12 @@ struct LinuxMenuParams {
   std::string bit_depth_text{};
   std::string speed_text{};
   int avif_encoder_index{};
-  int avif_color_representation_index{};
+  int color_representation_index{};
   int chroma_index{};
   int alpha_policy_index{1};
   int jpegli_progressive_index{2};
   bool jpegli_optimize_huffman{true};
-  bool jpegli_xyb{};
+  int gainmap_index{1};
   bool jxl_jpeg_lossless{true};
   bool strip_metadata{};
   bool install_avif_png_command{};
@@ -118,12 +118,12 @@ struct LinuxParameterParams {
   std::string bit_depth_text{};
   std::string speed_text{};
   int avif_encoder_index{};
-  int avif_color_representation_index{};
+  int color_representation_index{};
   int chroma_index{};
   int alpha_policy_index{1};
   int jpegli_progressive_index{2};
   bool jpegli_optimize_huffman{true};
-  bool jpegli_xyb{};
+  int gainmap_index{1};
   bool jxl_jpeg_lossless{true};
   std::string threads_text{};
   std::string memory_limit_text{};
@@ -207,14 +207,14 @@ nlohmann::ordered_json linux_menu_params_json(const LinuxMenuParams& params,
           {"bit_depth_text", params.bit_depth_text},
           {"speed_text", params.speed_text},
           {"avif_encoder_index", params.avif_encoder_index},
-          {"avif_color_representation_index",
-           params.avif_color_representation_index},
+          {"color_representation_index",
+           params.color_representation_index},
           {"chroma_index", normalized_linux_chroma_index(
-              format_index, params.chroma_index, params.avif_color_representation_index)},
+              format_index, params.chroma_index, params.color_representation_index)},
           {"alpha_policy_index", params.alpha_policy_index},
           {"jpegli_progressive_index", params.jpegli_progressive_index},
           {"jpegli_optimize_huffman", params.jpegli_optimize_huffman},
-          {"jpegli_xyb", params.jpegli_xyb},
+          {"gainmap_index", params.gainmap_index},
           {"jxl_jpeg_lossless", params.jxl_jpeg_lossless},
           {"strip_metadata", params.strip_metadata},
           {"install_avif_png_command", params.install_avif_png_command},
@@ -258,15 +258,15 @@ void load_linux_menu_params(const nlohmann::ordered_json& document,
     text("bit_depth_text", params.bit_depth_text);
     text("speed_text", params.speed_text);
     integer("avif_encoder_index", 0, 3, params.avif_encoder_index);
-    integer("avif_color_representation_index", 0, 2,
-            params.avif_color_representation_index);
+    integer("color_representation_index", 0, 2,
+            params.color_representation_index);
     integer("chroma_index", 0, 4, params.chroma_index);
     params.chroma_index = normalized_linux_chroma_index(
-        static_cast<int>(index), params.chroma_index, params.avif_color_representation_index);
+        static_cast<int>(index), params.chroma_index, params.color_representation_index);
     integer("alpha_policy_index", 0, 2, params.alpha_policy_index);
     integer("jpegli_progressive_index", 0, 2, params.jpegli_progressive_index);
     boolean("jpegli_optimize_huffman", params.jpegli_optimize_huffman);
-    boolean("jpegli_xyb", params.jpegli_xyb);
+    integer("gainmap_index", 0, 6, params.gainmap_index);
     boolean("jxl_jpeg_lossless", params.jxl_jpeg_lossless);
     boolean("strip_metadata", params.strip_metadata);
     boolean("install_avif_png_command", params.install_avif_png_command);
@@ -765,7 +765,10 @@ void load_linux_update_config(AwjStudio& app, LinuxUiState& state) {
     app.set_ui_font_family(to_shared(font->get<std::string>()));
   }
   apply_int("theme_index", 0, 2, &AwjStudio::set_theme_index);
-  apply_int("language_index", 0, 1, &AwjStudio::set_language_index);
+  apply_int("language_index", 0, 2, &AwjStudio::set_language_preference);
+  const auto language = app.get_language_preference();
+  app.set_language_index(language == 2 ? (awj::system_chinese() ? 0 : 1) : language);
+  awj::cli_chinese = app.get_language_index() == 0;
   apply_int("collision_index", 0, 4, &AwjStudio::set_collision_index);
   // 六项会话开关不从配置恢复；重载其他设置也不改变当前会话选择。
   state.queue_preset_file = linux_config_string(state.config_document, "queue_preset_file");
@@ -773,7 +776,7 @@ void load_linux_update_config(AwjStudio& app, LinuxUiState& state) {
   apply_bool("visual_quality_fallback", &AwjStudio::set_visual_quality_fallback);
   try {
     static_cast<void>(slint::select_bundled_translation(
-        app.get_language_index() == 1 ? "en" : "zh-CN"));
+        app.get_language_index() == 1 ? "en" : ""));
   } catch (...) {
   }
   const auto channel = linux_config_string(state.config_document, "update_channel");
@@ -831,7 +834,7 @@ awj::compat::expected<void, std::string> persist_linux_update_config(
   // 更新已知字段，保留扩展键；明确退役的队列与窗口状态不再写回。
   nlohmann::ordered_json document = nlohmann::ordered_json::object();
   document["theme_index"] = app.get_theme_index();
-  document["language_index"] = app.get_language_index();
+  document["language_index"] = app.get_language_preference();
   document["ui_font_family"] = shared_to_string(app.get_ui_font_family());
   if (!state.queue_preset_file.empty()) {
     document["queue_preset_file"] = state.queue_preset_file;
@@ -1041,13 +1044,13 @@ LinuxMenuParams capture_linux_menu_params(const AwjStudio& app) {
       .bit_depth_text = shared_to_string(app.get_menu_bit_depth_text()),
       .speed_text = shared_to_string(app.get_menu_speed_text()),
       .avif_encoder_index = app.get_menu_avif_encoder_index(),
-      .avif_color_representation_index =
-          app.get_menu_avif_color_representation_index(),
+      .color_representation_index =
+          app.get_menu_color_representation_index(),
       .chroma_index = app.get_menu_chroma_index(),
       .alpha_policy_index = app.get_menu_alpha_policy_index(),
       .jpegli_progressive_index = app.get_menu_jpegli_progressive_index(),
       .jpegli_optimize_huffman = app.get_menu_jpegli_optimize_huffman(),
-      .jpegli_xyb = app.get_menu_jpegli_xyb(),
+      .gainmap_index = app.get_menu_gainmap_index(),
       .jxl_jpeg_lossless = app.get_menu_jxl_jpeg_lossless(),
       .strip_metadata = app.get_menu_strip_metadata(),
       .install_avif_png_command = app.get_menu_install_avif_png_command(),
@@ -1064,15 +1067,15 @@ void apply_linux_menu_params(AwjStudio& app, const LinuxMenuParams& params) {
   app.set_menu_bit_depth_text(to_shared(params.bit_depth_text));
   app.set_menu_speed_text(to_shared(params.speed_text));
   app.set_menu_avif_encoder_index(params.avif_encoder_index);
-  app.set_menu_avif_color_representation_index(
-      params.avif_color_representation_index);
+  app.set_menu_color_representation_index(
+      params.color_representation_index);
   app.set_menu_chroma_index(normalized_linux_chroma_index(
       app.get_menu_format_index(), params.chroma_index,
-      params.avif_color_representation_index));
+      params.color_representation_index));
   app.set_menu_alpha_policy_index(params.alpha_policy_index);
   app.set_menu_jpegli_progressive_index(params.jpegli_progressive_index);
   app.set_menu_jpegli_optimize_huffman(params.jpegli_progressive_index > 0 || params.jpegli_optimize_huffman);
-  app.set_menu_jpegli_xyb(params.jpegli_xyb);
+  app.set_menu_gainmap_index(params.gainmap_index);
   app.set_menu_jxl_jpeg_lossless(params.jxl_jpeg_lossless);
   app.set_menu_strip_metadata(params.strip_metadata);
   app.set_menu_install_avif_png_command(params.install_avif_png_command);
@@ -1088,7 +1091,7 @@ void store_linux_menu_params(AwjStudio& app, LinuxUiState& state) {
   const int index = std::clamp(state.menu_format_index, 0, 4);
   auto params = capture_linux_menu_params(app);
   params.chroma_index = normalized_linux_chroma_index(
-      index, params.chroma_index, params.avif_color_representation_index);
+      index, params.chroma_index, params.color_representation_index);
   state.menu_params[static_cast<std::size_t>(index)] = std::move(params);
 }
 
@@ -1098,7 +1101,7 @@ LinuxMenuParams default_linux_menu_params(int format_index) {
     switch (format_index) {
       case 1: return awj::OutputFormat::webp;
       case 2: return awj::OutputFormat::jxl;
-      case 3: return awj::OutputFormat::jpgli;
+      case 3: return awj::OutputFormat::jpg;
       case 4: return awj::OutputFormat::png;
       default: return awj::OutputFormat::avif;
     }
@@ -1108,12 +1111,12 @@ LinuxMenuParams default_linux_menu_params(int format_index) {
       format == awj::OutputFormat::jxl) {
     params.speed_text = awj::compat::format("{}", awj::default_speed_for(format));
   }
-  if (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpgli) {
+  if (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpg) {
     params.bit_depth_text = awj::compat::format("{}", awj::encoding_defaults::default_webp_bit_depth);
   }
   params.jpegli_progressive_index = awj::encoding_defaults::default_jpegli_progressive_level;
   params.jpegli_optimize_huffman = awj::encoding_defaults::default_jpegli_optimize_huffman;
-  params.jpegli_xyb = awj::encoding_defaults::default_jpegli_xyb;
+  params.gainmap_index = 1;
   params.jxl_jpeg_lossless = true;
   return params;
 }
@@ -1824,7 +1827,7 @@ std::wstring format_arg(int index) {
     case 2:
       return L"jxl";
     case 3:
-      return L"jpgli";
+      return L"jpg";
     case 4:
       return L"png";
     case 0:
@@ -1840,12 +1843,12 @@ std::wstring avif_encoder_arg(int index) {
   return index == 0 ? L"auto" : index == 1 ? L"aom" : L"invalid";
 }
 
-std::wstring avif_color_representation_arg(int index) {
-  switch (index) {
-    case 1: return L"source";
-    case 2: return L"rgb";
-    default: return L"yuv";
-  }
+std::wstring color_representation_arg(int format_index, int index) {
+  return awj::wide_from_utf8(awj::color_representation_name(
+      awj::color_from_index(linux_output_format_from_index(format_index), index)));
+}
+std::wstring gainmap_arg(int index) {
+  return awj::wide_from_utf8(awj::gain_map_name(static_cast<awj::GainMapMode>(index)));
 }
 
 std::wstring chroma_arg(int index) {
@@ -1880,7 +1883,7 @@ awj::OutputFormat linux_output_format_from_index(int index) noexcept {
   switch (index) {
     case 1: return awj::OutputFormat::webp;
     case 2: return awj::OutputFormat::jxl;
-    case 3: return awj::OutputFormat::jpgli;
+    case 3: return awj::OutputFormat::jpg;
     case 4: return awj::OutputFormat::png;
     default: return awj::OutputFormat::avif;
   }
@@ -1913,14 +1916,6 @@ int linux_parameter_editor_format_index(int index) noexcept {
   return index >= 0 && index < 5 ? index : 0;
 }
 
-int linux_avif_color_representation_index(
-    awj::AvifColorRepresentation value) noexcept {
-  switch (value) {
-    case awj::AvifColorRepresentation::source: return 1;
-    case awj::AvifColorRepresentation::rgb_identity: return 2;
-    default: return 0;
-  }
-}
 
 LinuxParameterParams default_linux_parameter_params(int index) {
   const auto format = linux_output_format_from_index(index);
@@ -1930,14 +1925,14 @@ LinuxParameterParams default_linux_parameter_params(int index) {
       format == awj::OutputFormat::jxl) {
     params.speed_text = awj::compat::format("{}", awj::default_speed_for(format));
   }
-  if (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpgli) {
+  if (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpg) {
     params.bit_depth_text = awj::compat::format("{}", awj::encoding_defaults::default_webp_bit_depth);
   }
   params.jpegli_progressive_index =
       awj::encoding_defaults::default_jpegli_progressive_level;
   params.jpegli_optimize_huffman =
       awj::encoding_defaults::default_jpegli_optimize_huffman;
-  params.jpegli_xyb = awj::encoding_defaults::default_jpegli_xyb;
+  params.gainmap_index = 1;
   params.jxl_jpeg_lossless = true;
   return params;
 }
@@ -1948,13 +1943,13 @@ LinuxParameterParams capture_linux_parameter_params(const AwjStudio& app) {
           .bit_depth_text = shared_to_string(app.get_bit_depth_text()),
       .speed_text = shared_to_string(app.get_speed_text()),
       .avif_encoder_index = app.get_avif_encoder_index(),
-      .avif_color_representation_index =
-          app.get_avif_color_representation_index(),
+      .color_representation_index =
+          app.get_color_representation_index(),
       .chroma_index = app.get_chroma_index(),
           .alpha_policy_index = app.get_alpha_policy_index(),
           .jpegli_progressive_index = app.get_jpegli_progressive_index(),
           .jpegli_optimize_huffman = app.get_jpegli_optimize_huffman(),
-          .jpegli_xyb = app.get_jpegli_xyb(),
+          .gainmap_index = app.get_gainmap_index(),
           .jxl_jpeg_lossless = app.get_jxl_jpeg_lossless(),
           .threads_text = shared_to_string(app.get_threads_text()),
           .memory_limit_text = shared_to_string(app.get_memory_limit_text()),
@@ -1977,14 +1972,14 @@ void apply_linux_parameter_params(AwjStudio& app,
   app.set_bit_depth_text(to_shared(params.bit_depth_text));
   app.set_speed_text(to_shared(params.speed_text));
   app.set_avif_encoder_index(params.avif_encoder_index);
-  app.set_avif_color_representation_index(
-      params.avif_color_representation_index);
+  app.set_color_representation_index(
+      params.color_representation_index);
   app.set_chroma_index(normalized_linux_chroma_index(
-      format_index, params.chroma_index, params.avif_color_representation_index));
+      format_index, params.chroma_index, params.color_representation_index));
   app.set_alpha_policy_index(params.alpha_policy_index);
   app.set_jpegli_progressive_index(params.jpegli_progressive_index);
   app.set_jpegli_optimize_huffman(params.jpegli_progressive_index > 0 || params.jpegli_optimize_huffman);
-  app.set_jpegli_xyb(params.jpegli_xyb);
+  app.set_gainmap_index(params.gainmap_index);
   app.set_jxl_jpeg_lossless(params.jxl_jpeg_lossless);
   app.set_threads_text(to_shared(params.threads_text));
   app.set_memory_limit_text(to_shared(params.memory_limit_text));
@@ -1997,7 +1992,7 @@ void apply_linux_parameter_params(AwjStudio& app,
   app.set_quality_follows_format(
       params.quality_text == awj::compat::format("{}", awj::default_quality_for(format)));
   app.set_bit_depth_follows_format(
-      (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpgli)
+      (format == awj::OutputFormat::webp || format == awj::OutputFormat::jpg)
           ? params.bit_depth_text == awj::compat::format(
                 "{}", awj::encoding_defaults::default_webp_bit_depth)
           : params.bit_depth_text.empty());
@@ -2019,7 +2014,7 @@ void store_current_linux_parameter_params(AwjStudio& app, LinuxUiState& state) {
   const int index = linux_parameter_editor_format_index(state.last_format_index);
   auto params = capture_linux_parameter_params(app);
   params.chroma_index = normalized_linux_chroma_index(
-      index, params.chroma_index, params.avif_color_representation_index);
+      index, params.chroma_index, params.color_representation_index);
   const auto format = linux_output_format_from_index(index);
   if (format == awj::OutputFormat::png) {
     params.visual_quality_text.clear();
@@ -2075,40 +2070,38 @@ awj::compat::expected<awj::AppConfig, std::string> linux_config_from_parameter_p
                 awj::wide_from_utf8(params.quality_text));
   }
   push_option(args, L"--threads", awj::wide_from_utf8(params.threads_text));
-  push_option(args, L"--memory-limit",
+  push_option(args, L"--memory",
               memory_arg_from_ui(awj::wide_from_utf8(params.memory_limit_text)));
-  push_option(args, L"--bit-depth", awj::wide_from_utf8(params.bit_depth_text));
+  push_option(args, L"--depth", awj::wide_from_utf8(params.bit_depth_text));
   push_option(args, L"--speed", awj::wide_from_utf8(params.speed_text));
-  push_option(args, L"--image-size-limit", size_limit_arg(params.size_limit_index));
+  push_option(args, L"--resize", size_limit_arg(params.size_limit_index));
   if (params.size_limit_index >= 2 && params.size_limit_index <= 4) {
-    push_option(args, L"--max-width", awj::wide_from_utf8(params.max_width_text));
-    push_option(args, L"--max-height", awj::wide_from_utf8(params.max_height_text));
-    push_option(args, L"--max-long-edge", awj::wide_from_utf8(params.max_long_edge_text));
-    push_option(args, L"--max-short-edge", awj::wide_from_utf8(params.max_short_edge_text));
-    push_option(args, L"--scale-percent", awj::wide_from_utf8(params.scale_percent_text));
+    push_option(args, L"--width", awj::wide_from_utf8(params.max_width_text));
+    push_option(args, L"--height", awj::wide_from_utf8(params.max_height_text));
+    push_option(args, L"--long-edge", awj::wide_from_utf8(params.max_long_edge_text));
+    push_option(args, L"--short-edge", awj::wide_from_utf8(params.max_short_edge_text));
+    push_option(args, L"--scale", awj::wide_from_utf8(params.scale_percent_text));
+  }
+  if (format_index == 0 || format_index == 2 || format_index == 3) {
+    push_option(args, L"--color", color_representation_arg(format_index, params.color_representation_index));
+    push_option(args, L"--gainmap", gainmap_arg(params.gainmap_index));
   }
   if (format_index == 0) {
     push_option(args, L"--avif-encoder", avif_encoder_arg(params.avif_encoder_index));
-    push_option(args, L"--avif-color-representation",
-                avif_color_representation_arg(
-                    params.avif_color_representation_index));
     push_option(args, L"--chroma", chroma_arg(normalized_linux_chroma_index(
-          format_index, params.chroma_index, params.avif_color_representation_index)));
+          format_index, params.chroma_index, params.color_representation_index)));
     push_option(args, L"--alpha", alpha_arg(params.alpha_policy_index));
   } else if (format_index == 2) {
     if (!params.jxl_jpeg_lossless) {
-      args.push_back(L"--no-jxl-jpeg-lossless");
+      args.push_back(L"--no-jpeg-lossless");
     }
   } else if (format_index == 3) {
     push_option(args, L"--chroma", chroma_arg(normalized_linux_chroma_index(
-          format_index, params.chroma_index, params.avif_color_representation_index)));
-    push_option(args, L"--jpegli-progressive-level",
+          format_index, params.chroma_index, params.color_representation_index)));
+    push_option(args, L"--jpg-progressive",
                 std::to_wstring(params.jpegli_progressive_index));
     push_flag(args, params.jpegli_optimize_huffman,
-              L"--jpegli-optimize-huffman", L"--no-jpegli-optimize-huffman");
-    if (params.jpegli_xyb) {
-      args.push_back(L"--jpegli-xyb");
-    }
+              L"--huffman", L"--no-huffman");
   }
   if (app != nullptr) {
     push_option(args, L"--template", wide_from_shared(app->get_template_text()));
@@ -2162,7 +2155,7 @@ LinuxParameterParams linux_parameter_params_from_config(const awj::AppConfig& co
       case awj::OutputFormat::avif: return 0;
       case awj::OutputFormat::webp: return 1;
       case awj::OutputFormat::jxl: return 2;
-      case awj::OutputFormat::jpgli: return 3;
+      case awj::OutputFormat::jpg: return 3;
       case awj::OutputFormat::png:
       default: return 4;
     }
@@ -2181,13 +2174,13 @@ LinuxParameterParams linux_parameter_params_from_config(const awj::AppConfig& co
         "{}", config.speed.value_or(awj::default_speed_for(config.output_format)));
   }
   params.avif_encoder_index = linux_avif_encoder_index(config.avif_encoder);
-  params.avif_color_representation_index =
-      linux_avif_color_representation_index(config.avif_color_representation);
+  params.color_representation_index =
+      awj::color_index(config.output_format, config.color_representation);
   params.chroma_index = linux_chroma_index(config.chroma_mode);
   params.alpha_policy_index = linux_alpha_index(config.alpha_policy);
   params.jpegli_progressive_index = config.jpegli_progressive_level;
   params.jpegli_optimize_huffman = config.jpegli_optimize_huffman;
-  params.jpegli_xyb = config.jpegli_xyb;
+  params.gainmap_index = static_cast<int>(config.gain_map);
   params.jxl_jpeg_lossless = config.jxl_jpeg_lossless;
   params.threads_text = config.max_jobs == awj::default_max_jobs()
                             ? std::string{}
@@ -2457,7 +2450,7 @@ std::string awj_cli_command(const fs::path& exe, int format_index,
                             bool append_png_suffix = false) {
   auto command = shell_quote(awj::path_to_utf8(exe));
   const auto format = awj::utf8_from_wide(format_arg(format_index));
-  append_linux_shell_option(command, "--output-policy", "shell");
+  append_linux_shell_arg(command, "--shell-convert");
   append_linux_shell_option(command, "--format", format);
   append_linux_shell_option(command, "--collision", "number");
   append_linux_shell_arg(command, "--no-wic-fallback");
@@ -2465,38 +2458,38 @@ std::string awj_cli_command(const fs::path& exe, int format_index,
   const bool is_avif = format_index == 0;
   const bool is_webp = format_index == 1;
   const bool is_jxl = format_index == 2;
-  const bool is_jpgli = format_index == 3;
+  const bool is_jpg = format_index == 3;
   const bool is_png = format_index == 4;
   if (!trim_copy(params.quality_text).empty()) {
     append_linux_shell_option(command, "--quality", trim_copy(params.quality_text));
   }
-  if ((is_avif || is_webp || is_jpgli || is_png) &&
+  if ((is_avif || is_jxl || is_png) &&
       !trim_copy(params.bit_depth_text).empty()) {
-    append_linux_shell_option(command, "--bit-depth", trim_copy(params.bit_depth_text));
+    append_linux_shell_option(command, "--depth", trim_copy(params.bit_depth_text));
   }
   if ((is_avif || is_webp || is_jxl) && !trim_copy(params.speed_text).empty()) {
     append_linux_shell_option(command, "--speed", trim_copy(params.speed_text));
   }
   append_linux_shell_arg(command, params.strip_metadata ? "--strip" : "--keep-metadata");
-  append_linux_shell_option(command, "--image-size-limit",
+  append_linux_shell_option(command, "--resize",
                             awj::utf8_from_wide(size_limit_arg(params.size_limit_index)));
   if (params.size_limit_index >= 2 && params.size_limit_index <= 4) {
-    if (!trim_copy(params.max_width_text).empty()) append_linux_shell_option(command, "--max-width", trim_copy(params.max_width_text));
-    if (!trim_copy(params.max_height_text).empty()) append_linux_shell_option(command, "--max-height", trim_copy(params.max_height_text));
-    if (!trim_copy(params.max_long_edge_text).empty()) append_linux_shell_option(command, "--max-long-edge", trim_copy(params.max_long_edge_text));
-    if (!trim_copy(params.max_short_edge_text).empty()) append_linux_shell_option(command, "--max-short-edge", trim_copy(params.max_short_edge_text));
-    if (!trim_copy(params.scale_percent_text).empty()) append_linux_shell_option(command, "--scale-percent", trim_copy(params.scale_percent_text));
+    if (!trim_copy(params.max_width_text).empty()) append_linux_shell_option(command, "--width", trim_copy(params.max_width_text));
+    if (!trim_copy(params.max_height_text).empty()) append_linux_shell_option(command, "--height", trim_copy(params.max_height_text));
+    if (!trim_copy(params.max_long_edge_text).empty()) append_linux_shell_option(command, "--long-edge", trim_copy(params.max_long_edge_text));
+    if (!trim_copy(params.max_short_edge_text).empty()) append_linux_shell_option(command, "--short-edge", trim_copy(params.max_short_edge_text));
+    if (!trim_copy(params.scale_percent_text).empty()) append_linux_shell_option(command, "--scale", trim_copy(params.scale_percent_text));
+  }
+  if (is_avif || is_jxl || is_jpg) {
+    append_linux_shell_option(command, "--color", awj::utf8_from_wide(color_representation_arg(format_index, params.color_representation_index)));
+    append_linux_shell_option(command, "--gainmap", awj::utf8_from_wide(gainmap_arg(params.gainmap_index)));
   }
   if (is_avif) {
     append_linux_shell_option(command, "--avif-encoder",
                               awj::utf8_from_wide(avif_encoder_arg(params.avif_encoder_index)));
-    append_linux_shell_option(
-        command, "--avif-color-representation",
-        awj::utf8_from_wide(avif_color_representation_arg(
-            params.avif_color_representation_index)));
     append_linux_shell_option(command, "--chroma",
                               awj::utf8_from_wide(chroma_arg(normalized_linux_chroma_index(
-          format_index, params.chroma_index, params.avif_color_representation_index))));
+          format_index, params.chroma_index, params.color_representation_index))));
     append_linux_shell_option(command, "--alpha",
                               awj::utf8_from_wide(alpha_arg(params.alpha_policy_index)));
     if (append_png_suffix) {
@@ -2504,18 +2497,17 @@ std::string awj_cli_command(const fs::path& exe, int format_index,
     }
   } else if (is_jxl) {
     if (!params.jxl_jpeg_lossless) {
-      append_linux_shell_arg(command, "--no-jxl-jpeg-lossless");
+      append_linux_shell_arg(command, "--no-jpeg-lossless");
     }
-  } else if (is_jpgli) {
+  } else if (is_jpg) {
     append_linux_shell_option(command, "--chroma",
                               awj::utf8_from_wide(chroma_arg(normalized_linux_chroma_index(
-          format_index, params.chroma_index, params.avif_color_representation_index))));
-    append_linux_shell_option(command, "--jpegli-progressive-level",
+          format_index, params.chroma_index, params.color_representation_index))));
+    append_linux_shell_option(command, "--jpg-progressive",
                               std::to_string(std::clamp(params.jpegli_progressive_index, 0, 2)));
     append_linux_shell_arg(command, params.jpegli_optimize_huffman
-                                       ? "--jpegli-optimize-huffman"
-                                       : "--no-jpegli-optimize-huffman");
-    if (params.jpegli_xyb) append_linux_shell_arg(command, "--jpegli-xyb");
+                                       ? "--huffman"
+                                       : "--no-huffman");
   }
   return command;
 }
@@ -2530,44 +2522,44 @@ awj::compat::expected<void, std::string> validate_linux_menu_params(
     const bool is_avif = format_index == 0;
     const bool is_webp = format_index == 1;
     const bool is_jxl = format_index == 2;
-    const bool is_jpgli = format_index == 3;
+    const bool is_jpg = format_index == 3;
     const bool is_png = format_index == 4;
     push_option(args, L"--quality", awj::wide_from_utf8(trim_copy(params.quality_text)));
-    if (is_avif || is_webp || is_jpgli || is_png) {
-      push_option(args, L"--bit-depth", awj::wide_from_utf8(trim_copy(params.bit_depth_text)));
+    if (is_avif || is_jxl || is_png) {
+      push_option(args, L"--depth", awj::wide_from_utf8(trim_copy(params.bit_depth_text)));
     }
     if (is_avif || is_webp || is_jxl) {
       push_option(args, L"--speed", awj::wide_from_utf8(trim_copy(params.speed_text)));
     }
     push_flag(args, params.strip_metadata, L"--strip", L"--keep-metadata");
-    push_option(args, L"--image-size-limit", size_limit_arg(params.size_limit_index));
+    push_option(args, L"--resize", size_limit_arg(params.size_limit_index));
     if (params.size_limit_index >= 2 && params.size_limit_index <= 4) {
-      push_option(args, L"--max-width", awj::wide_from_utf8(trim_copy(params.max_width_text)));
-      push_option(args, L"--max-height", awj::wide_from_utf8(trim_copy(params.max_height_text)));
-      push_option(args, L"--max-long-edge", awj::wide_from_utf8(trim_copy(params.max_long_edge_text)));
-      push_option(args, L"--max-short-edge", awj::wide_from_utf8(trim_copy(params.max_short_edge_text)));
-      push_option(args, L"--scale-percent", awj::wide_from_utf8(trim_copy(params.scale_percent_text)));
+      push_option(args, L"--width", awj::wide_from_utf8(trim_copy(params.max_width_text)));
+      push_option(args, L"--height", awj::wide_from_utf8(trim_copy(params.max_height_text)));
+      push_option(args, L"--long-edge", awj::wide_from_utf8(trim_copy(params.max_long_edge_text)));
+      push_option(args, L"--short-edge", awj::wide_from_utf8(trim_copy(params.max_short_edge_text)));
+      push_option(args, L"--scale", awj::wide_from_utf8(trim_copy(params.scale_percent_text)));
+    }
+    if (format_index == 0 || format_index == 2 || format_index == 3) {
+      push_option(args, L"--color", color_representation_arg(format_index, params.color_representation_index));
+      push_option(args, L"--gainmap", gainmap_arg(params.gainmap_index));
     }
     if (is_avif) {
       push_option(args, L"--avif-encoder", avif_encoder_arg(params.avif_encoder_index));
-      push_option(args, L"--avif-color-representation",
-                  avif_color_representation_arg(
-                      params.avif_color_representation_index));
       push_option(args, L"--chroma", chroma_arg(normalized_linux_chroma_index(
-          format_index, params.chroma_index, params.avif_color_representation_index)));
+          format_index, params.chroma_index, params.color_representation_index)));
       push_option(args, L"--alpha", alpha_arg(params.alpha_policy_index));
     } else if (is_jxl) {
       if (!params.jxl_jpeg_lossless) {
-        args.push_back(L"--no-jxl-jpeg-lossless");
+        args.push_back(L"--no-jpeg-lossless");
       }
-    } else if (is_jpgli) {
+    } else if (is_jpg) {
       push_option(args, L"--chroma", chroma_arg(normalized_linux_chroma_index(
-          format_index, params.chroma_index, params.avif_color_representation_index)));
-      push_option(args, L"--jpegli-progressive-level",
+          format_index, params.chroma_index, params.color_representation_index)));
+      push_option(args, L"--jpg-progressive",
                   std::to_wstring(std::clamp(params.jpegli_progressive_index, 0, 2)));
-      push_flag(args, params.jpegli_optimize_huffman, L"--jpegli-optimize-huffman",
-                L"--no-jpegli-optimize-huffman");
-      if (params.jpegli_xyb) args.push_back(L"--jpegli-xyb");
+      push_flag(args, params.jpegli_optimize_huffman, L"--huffman",
+                L"--no-huffman");
     }
     auto parsed = awj::parse_arguments(args);
     if (!parsed) {
@@ -2842,7 +2834,7 @@ void set_format_quality(AwjStudio& app, int index) {
       case 2:
         return awj::default_quality_for(awj::OutputFormat::jxl);
       case 3:
-        return awj::default_quality_for(awj::OutputFormat::jpgli);
+        return awj::default_quality_for(awj::OutputFormat::jpg);
       case 4:
         return awj::default_quality_for(awj::OutputFormat::png);
       case 0:
@@ -2865,7 +2857,7 @@ void initialize_ui(AwjStudio& app) {
   app.set_avif_quality_default(to_shared(awj::compat::format("{}", awj::default_quality_for(awj::OutputFormat::avif))));
   app.set_webp_quality_default(to_shared(awj::compat::format("{}", awj::default_quality_for(awj::OutputFormat::webp))));
   app.set_jxl_quality_default(to_shared(awj::compat::format("{}", awj::default_quality_for(awj::OutputFormat::jxl))));
-  app.set_jpegli_quality_default(to_shared(awj::compat::format("{}", awj::default_quality_for(awj::OutputFormat::jpgli))));
+  app.set_jpegli_quality_default(to_shared(awj::compat::format("{}", awj::default_quality_for(awj::OutputFormat::jpg))));
   app.set_png_quality_default(to_shared(awj::compat::format("{}", awj::default_quality_for(awj::OutputFormat::png))));
   app.set_webp_bit_depth_default(to_shared(awj::compat::format("{}", awj::encoding_defaults::default_webp_bit_depth)));
   app.set_quality_text(to_shared(awj::compat::format("{}", awj::default_quality_for(awj::OutputFormat::avif))));
@@ -3018,10 +3010,12 @@ int awj::studio::run_studio_ui() {
     // 与 Windows 分支同一套机制：0 = bundled 默认中文 msgid，1 = bundled 英文翻译。
     app->on_language_selection_requested([weak, state](int index) {
       if (auto app = weak.lock()) {
-        (*app)->set_language_index(index);
+        (*app)->set_language_preference(index);
+        (*app)->set_language_index(index == 2 ? (awj::system_chinese() ? 0 : 1) : index);
+        awj::cli_chinese = (*app)->get_language_index() == 0;
         try {
           static_cast<void>(
-              slint::select_bundled_translation(index == 1 ? "en" : ""));
+              slint::select_bundled_translation((*app)->get_language_index() == 1 ? "en" : ""));
         } catch (...) {
         }
         reload_linux_user_preset_options(**app, *state);

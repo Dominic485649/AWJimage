@@ -27,12 +27,12 @@ struct FormatParams {
   std::wstring threads_text{};
   std::wstring memory_limit_text{};
   int avif_encoder_index{};
-  int avif_color_representation_index{};
+  int color_representation_index{};
   int chroma_index{};
   int alpha_policy_index{1};
   int jpegli_progressive_index{2};
   bool jpegli_optimize_huffman{true};
-  bool jpegli_xyb{};
+  int gainmap_index{1};
   bool jxl_jpeg_lossless{true};
   bool strip_metadata{};
   bool allow_wic_fallback{true};

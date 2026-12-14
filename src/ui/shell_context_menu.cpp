@@ -115,7 +115,7 @@ constexpr CommandSpec kCommands[] = {
     {.canonical_verb = L"AWJimage.Convert.30.avif", .label = L"转换为 AVIF", .format = L"avif", .params_index = 0},
     {.canonical_verb = L"AWJimage.Convert.40.avif-png", .label = L"转换为 AVIF.png", .format = L"avif", .params_index = 0, .append_png_suffix = true},
     {.canonical_verb = L"AWJimage.Convert.50.jxl", .label = L"转换为 JXL", .format = L"jxl", .params_index = 2},
-    {.canonical_verb = L"AWJimage.Convert.60.jpgli", .label = L"转换为 JPG", .format = L"jpgli", .params_index = 3},
+    {.canonical_verb = L"AWJimage.Convert.60.jpgli", .label = L"转换为 JPG", .format = L"jpg", .params_index = 3},
 };
 
 bool missing_registry_status(LSTATUS status) noexcept {
@@ -427,13 +427,6 @@ std::wstring avif_encoder_arg(int index) {
   return index == 0 ? L"auto" : index == 1 ? L"aom" : L"invalid";
 }
 
-std::wstring avif_color_representation_arg(int index) {
-  switch (index) {
-    case 1: return L"source";
-    case 2: return L"rgb";
-    default: return L"yuv";
-  }
-}
 
 std::wstring icon_value(const std::filesystem::path& awj_exe) {
   return quote_windows_arg(awj_exe.wstring(), true) + L",0";
@@ -594,14 +587,22 @@ std::wstring build_convert_command_line(const std::filesystem::path& awj_exe,
   const bool is_avif = format == L"avif";
   const bool is_webp = format == L"webp";
   const bool is_jxl = format == L"jxl";
-  const bool is_jpgli = format == L"jpgli";
+  const bool is_jpg = format == L"jpg";
   const bool is_png = format == L"png";
+  if (is_avif || is_jxl || is_jpg) {
+    constexpr std::array modes{L"off", L"auto-1/16", L"auto-1/4", L"auto-full",
+                               L"force-1/16", L"force-1/4", L"force-full"};
+    const int index = params.color_representation_index;
+    append_option(command, L"--color", index == 1 ? L"source" :
+        index == 2 ? (is_jpg ? L"xyb" : L"rgb") : is_jxl ? L"xyb" : L"yuv");
+    append_option(command, L"--gainmap", modes[std::clamp(params.gainmap_index, 0, 6)]);
+  }
   if (!params.quality_text.empty()) append_option(command, L"--quality", params.quality_text);
   if (!is_png && !params.visual_quality_text.empty()) append_option(command, L"--visual-quality", params.visual_quality_text);
   if (!params.threads_text.empty()) append_option(command, L"--threads", params.threads_text);
-  if (!params.memory_limit_text.empty()) append_option(command, L"--memory-limit", params.memory_limit_text);
-  if ((is_avif || is_webp || is_jpgli || is_png) && !params.bit_depth_text.empty()) {
-    append_option(command, L"--bit-depth", params.bit_depth_text);
+  if (!params.memory_limit_text.empty()) append_option(command, L"--memory", params.memory_limit_text);
+  if ((is_avif || is_jxl || is_png) && !params.bit_depth_text.empty()) {
+    append_option(command, L"--depth", params.bit_depth_text);
   }
   if ((is_avif || is_webp || is_jxl) && !params.speed_text.empty()) {
     append_option(command, L"--speed", params.speed_text);
@@ -611,39 +612,37 @@ std::wstring build_convert_command_line(const std::filesystem::path& awj_exe,
   append_arg(command, params.close_on_finish ? L"--close-on-finish" : L"--no-close-on-finish");
   switch (params.size_limit_index) {
     case 1:
-      append_option(command, L"--image-size-limit", L"none");
+      append_option(command, L"--resize", L"none");
       break;
     case 2:
     case 3:
     case 4:
-      append_option(command, L"--image-size-limit", params.size_limit_index == 2 ? L"upscale" : params.size_limit_index == 3 ? L"downscale" : L"fixed");
-      if (!params.max_width_text.empty()) append_option(command, L"--max-width", params.max_width_text);
-      if (!params.max_height_text.empty()) append_option(command, L"--max-height", params.max_height_text);
-      if (!params.max_long_edge_text.empty()) append_option(command, L"--max-long-edge", params.max_long_edge_text);
-      if (!params.max_short_edge_text.empty()) append_option(command, L"--max-short-edge", params.max_short_edge_text);
-      if (!params.scale_percent_text.empty()) append_option(command, L"--scale-percent", params.scale_percent_text);
+      append_option(command, L"--resize", params.size_limit_index == 2 ? L"upscale" : params.size_limit_index == 3 ? L"downscale" : L"fixed");
+      if (!params.max_width_text.empty()) append_option(command, L"--width", params.max_width_text);
+      if (!params.max_height_text.empty()) append_option(command, L"--height", params.max_height_text);
+      if (!params.max_long_edge_text.empty()) append_option(command, L"--long-edge", params.max_long_edge_text);
+      if (!params.max_short_edge_text.empty()) append_option(command, L"--short-edge", params.max_short_edge_text);
+      if (!params.scale_percent_text.empty()) append_option(command, L"--scale", params.scale_percent_text);
       break;
     default:
-      append_option(command, L"--image-size-limit", L"auto");
+      append_option(command, L"--resize", L"auto");
       break;
   }
   if (is_avif) {
     append_option(command, L"--avif-encoder", avif_encoder_arg(params.avif_encoder_index));
-    append_option(command, L"--avif-color-representation",
-                  avif_color_representation_arg(params.avif_color_representation_index));
     append_option(command, L"--chroma", chroma_arg(params.chroma_index));
     append_option(command, L"--alpha", alpha_arg(params.alpha_policy_index));
     if (append_png_suffix) append_arg(command, L"--append-png-suffix");
   } else if (is_jxl) {
-    if (!params.jxl_jpeg_lossless) append_arg(command, L"--no-jxl-jpeg-lossless");
-  } else if (is_jpgli) {
+    if (!params.jxl_jpeg_lossless) append_arg(command, L"--no-jpeg-lossless");
+  } else if (is_jpg) {
     append_option(command, L"--chroma", chroma_arg(params.chroma_index));
-    append_option(command, L"--jpegli-progressive-level",
+    append_option(command, L"--jpg-progressive",
                   std::to_wstring(std::clamp(params.jpegli_progressive_index, 0, 2)));
     append_arg(command, params.jpegli_progressive_index > 0 || params.jpegli_optimize_huffman
-                            ? L"--jpegli-optimize-huffman"
-                            : L"--no-jpegli-optimize-huffman");
-    if (params.jpegli_xyb) append_arg(command, L"--jpegli-xyb");
+                            ? L"--huffman"
+                            : L"--no-huffman");
+
   }
   command += L" -i \"%1\" %*";
   return command;

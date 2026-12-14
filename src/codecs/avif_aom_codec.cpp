@@ -739,11 +739,11 @@ std::string default_bit_depth_reason(const ImageBuffer& image,
 avifMatrixCoefficients matrix_coefficients_for_encode(const NativeEncodeSettings& settings,
                                                       ChromaMode /*chroma*/,
                                                       bool /*lossless*/) noexcept {
-  if (settings.avif_color_representation ==
-      AvifColorRepresentation::rgb_identity) {
+  if (settings.color_representation ==
+      ColorRepresentation::rgb_identity) {
     return AVIF_MATRIX_COEFFICIENTS_IDENTITY;
   }
-  if (settings.avif_color_representation == AvifColorRepresentation::yuv) {
+  if (settings.color_representation == ColorRepresentation::yuv) {
     if (settings.applied_matrix_coefficients &&
         *settings.applied_matrix_coefficients != 0 &&
         *settings.applied_matrix_coefficients !=
@@ -795,7 +795,7 @@ struct GridTileContext {
 };
 
 awj::compat::expected<void, std::string> attach_grid_gain_map(
-    avifImage& tile, const avifGainMap* global, const avifCropRect& crop) {
+    avifImage& tile, const avifGainMap* global, avifCropRect crop, unsigned divisor) {
   if (!global) return {};
   if (!global->image || global->altICC.data || global->altICC.size)
     return awj::compat::unexpected{"Gain Map: ISO 21496-1: Grid 全局增益图状态无效。"};
@@ -805,6 +805,12 @@ awj::compat::expected<void, std::string> attach_grid_gain_map(
   *map = *global;
   map->image = avifImageCreateEmpty();
   if (!map->image) return awj::compat::unexpected{"Gain Map: ISO 21496-1: 无法创建 Grid gain view。"};
+  const auto right = (crop.x + crop.width) / divisor;
+  const auto bottom = (crop.y + crop.height) / divisor;
+  crop.x /= divisor;
+  crop.y /= divisor;
+  crop.width = std::max(1u, right - crop.x);
+  crop.height = std::max(1u, bottom - crop.y);
   const auto result = avifImageSetViewRect(map->image, global->image, &crop);
   if (result != AVIF_RESULT_OK)
     return awj::compat::unexpected{"Gain Map: ISO 21496-1: Grid 增益图裁切失败: " + std::string{avifResultToString(result)}};
@@ -858,7 +864,7 @@ awj::compat::expected<AvifImage, std::string> prepare_grid_tile(
     auto metadata = tile_index == 0 ? apply_avif_metadata(*tile, image, settings)
         : apply_icc_and_content_light_metadata(*tile, image, settings);
     if (!metadata) return awj::compat::unexpected{metadata.error()};
-    if (auto gain = attach_grid_gain_map(*tile, context.gain_map, crop); !gain) return awj::compat::unexpected{gain.error()};
+    if (auto gain = attach_grid_gain_map(*tile, context.gain_map, crop, gain_map_divisor(context.settings->gain_map)); !gain) return awj::compat::unexpected{gain.error()};
     return tile;
   }
   if (src_x > std::numeric_limits<std::size_t>::max() / 4 ||
@@ -916,7 +922,7 @@ awj::compat::expected<AvifImage, std::string> prepare_grid_tile(
   }
   const avifCropRect crop{static_cast<std::uint32_t>(src_x), static_cast<std::uint32_t>(src_y),
       static_cast<std::uint32_t>(tile_width), static_cast<std::uint32_t>(tile_height)};
-  if (auto gain = attach_grid_gain_map(*tile, context.gain_map, crop); !gain) return awj::compat::unexpected{gain.error()};
+  if (auto gain = attach_grid_gain_map(*tile, context.gain_map, crop, gain_map_divisor(context.settings->gain_map)); !gain) return awj::compat::unexpected{gain.error()};
   return tile;
 }
 
@@ -1316,9 +1322,9 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
   IsoGainMapPtr gain_map{nullptr, &avifGainMapDestroy};
   EncodeTimingDiagnostics gain_map_timing{};
   if (settings.gain_map_alternative) {
-    // Grid 使用全尺寸 map，cell 边界与主图严格一一对应，避免比例舍入及不同 cell 元数据漂移。
-    const auto width = settings.avif_grid_plan ? static_cast<std::uint32_t>(source_image.width) : 0u;
-    const auto height = settings.avif_grid_plan ? static_cast<std::uint32_t>(source_image.height) : 0u;
+    const auto divisor = gain_map_divisor(settings.gain_map);
+    const auto width = std::max(1u, static_cast<std::uint32_t>(source_image.width / divisor));
+    const auto height = std::max(1u, static_cast<std::uint32_t>(source_image.height / divisor));
     auto computed = compute_iso_gain_map(source_image, *settings.gain_map_alternative,
         width, height, 8, stop_token, settings.resources, &gain_map_timing);
     if (!computed) return awj::compat::unexpected{computed.error()};

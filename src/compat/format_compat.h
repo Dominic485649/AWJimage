@@ -12,10 +12,12 @@
 namespace awj::compat {
 #if AWJ_USE_PORTABLE_STDLIB
 using fmt::format;
+using fmt::format_string;
 using fmt::print;
 using fmt::println;
 #else
 using std::format;
+using std::format_string;
 using std::print;
 using std::println;
 #endif

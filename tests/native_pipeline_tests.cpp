@@ -931,7 +931,7 @@ int main(int argc, char** argv) {
     terminate_test_process(0);
   }
   for (const auto format : {awj::OutputFormat::avif, awj::OutputFormat::png, awj::OutputFormat::webp,
-      awj::OutputFormat::jxl, awj::OutputFormat::jpgli}) {
+      awj::OutputFormat::jxl, awj::OutputFormat::jpg}) {
     auto fixed = cfg; fixed.output_format = format; fixed.speed = 10;
     fixed.output_dir = output / awj::compat::format("letterbox-{}", static_cast<int>(format));
     fixed.image_size_limit = {.mode = awj::ImageSizeLimitMode::fixed, .max_width = 32, .max_height = 16};
@@ -944,7 +944,7 @@ int main(int argc, char** argv) {
       case awj::OutputFormat::png: reader = std::make_unique<awj::PngImageDecoder>(); break;
       case awj::OutputFormat::webp: reader = std::make_unique<awj::WebPImageDecoder>(); break;
       case awj::OutputFormat::jxl: reader = std::make_unique<awj::JXLImageDecoder>(); break;
-      case awj::OutputFormat::jpgli: reader = std::make_unique<awj::JpegliImageDecoder>(); break;
+      case awj::OutputFormat::jpg: reader = std::make_unique<awj::JpegliImageDecoder>(); break;
     }
     auto restored = reader->decode(result.output_path);
     if (!restored || restored->image.width != 32 || restored->image.height != 16)
@@ -953,7 +953,7 @@ int main(int argc, char** argv) {
       if (restored->image.bit_depth == 8) return unsigned(std::to_integer<unsigned char>(restored->image.planes[0].bytes[c]));
       std::uint16_t value{}; std::memcpy(&value, restored->image.planes[0].bytes.data() + c * 2, 2); return unsigned(value);
     };
-    if (format == awj::OutputFormat::jpgli) {
+    if (format == awj::OutputFormat::jpg) {
       if (sample(0) > 8 || sample(1) > 8 || sample(2) > 8) return fail("JPG 留边没有正确填充纯黑。");
     } else if (restored->image.alpha_mode == awj::AlphaMode::none || sample(3) != 0)
       return fail("支持 alpha 的格式没有保留透明留边。");
@@ -1036,10 +1036,10 @@ int main(int argc, char** argv) {
     return fail("native backend HDR tone-map diagnostics invalid.");
   }
 
-  for (const auto mode : {awj::JpegHdrMode::automatic, awj::JpegHdrMode::sdr, awj::JpegHdrMode::hdr}) {
+  for (const auto mode : {awj::GainMapMode::auto16, awj::GainMapMode::off, awj::GainMapMode::force16}) {
     auto jpeg_cfg = awj::default_app_config();
-    jpeg_cfg.output_format = awj::OutputFormat::jpgli;
-    jpeg_cfg.jpeg_hdr = mode;
+    jpeg_cfg.output_format = awj::OutputFormat::jpg;
+    jpeg_cfg.gain_map = mode;
     jpeg_cfg.output_dir = output / awj::compat::format("hdr-jpeg-{}", static_cast<int>(mode));
     jpeg_cfg.quality = 85;
     jpeg_cfg.max_jobs = 1;
@@ -1048,7 +1048,7 @@ int main(int argc, char** argv) {
         .memory_limit_bytes = 128 * 1024 * 1024}};
     const auto result = jpeg_backend.encode(awj::ImageFile{.index = 0, .path = hdr_input, .bytes = hdr_input_bytes});
     if (!result.ok) return fail(result.message);
-    const bool enhanced = mode != awj::JpegHdrMode::sdr;
+    const bool enhanced = mode != awj::GainMapMode::off;
     auto restored = awj::decode_jpeg_gain_map(result.output_path);
     if (!restored) return fail(restored.error());
     if (restored->has_value() != enhanced) return fail("HDR JPEG output map presence failed.");
@@ -1073,7 +1073,7 @@ int main(int argc, char** argv) {
 
   {
     auto rejected_cfg = awj::default_app_config();
-    rejected_cfg.output_format = awj::OutputFormat::jpgli;
+    rejected_cfg.output_format = awj::OutputFormat::jpg;
     rejected_cfg.output_dir = output / "hdr-jpeg-rejected";
     rejected_cfg.visual_quality = 100;
     const awj::ResourcePlan budget{.file_parallelism = 1, .encoder_threads_per_file = 1,
@@ -1082,15 +1082,11 @@ int main(int argc, char** argv) {
     if (visual.encode(awj::ImageFile{.index = 0, .path = hdr_input, .bytes = hdr_input_bytes}).ok ||
         std::filesystem::exists(rejected_cfg.output_dir / "input-hdr.jpg"))
       return fail("HDR JPEG visual search rejection left a completed output.");
-    rejected_cfg.visual_quality.reset(); rejected_cfg.jpeg_hdr = awj::JpegHdrMode::hdr;
+    rejected_cfg.visual_quality.reset(); rejected_cfg.gain_map = awj::GainMapMode::force16;
     awj::NativeBackend forced{rejected_cfg, logger, budget};
     const auto ordinary = forced.encode(awj::ImageFile{.index = 0, .path = input, .bytes = input_bytes});
-    if (!ordinary.ok || ordinary.rendition.selected != "sdr" || ordinary.rendition.gain_map_generated ||
-        ordinary.fallback_reason != "SDR input -> SDR JPEG")
-      return fail(ordinary.ok ? "SDR input was promoted to HDR instead of ordinary JPEG." : ordinary.message);
-    auto ordinary_map = awj::decode_jpeg_gain_map(ordinary.output_path);
-    if (!ordinary_map || ordinary_map->has_value())
-      return fail(ordinary_map ? "SDR-only JPEG unexpectedly contains a Gain Map." : ordinary_map.error());
+    if (ordinary.ok || ordinary.rendition.gain_map_generated)
+      return fail("Forced JPG gain map accepted a pure SDR source.");
   }
 
   auto hdr_avif_cfg = awj::default_app_config();
@@ -1153,9 +1149,9 @@ int main(int argc, char** argv) {
   awj::JpegliImageEncoder source_jpeg_encoder;
   auto source_jpeg = source_jpeg_encoder.encode(
       make_test_image(),
-      awj::NativeEncodeSettings{.output_format = awj::OutputFormat::jpgli,
+      awj::NativeEncodeSettings{.output_format = awj::OutputFormat::jpg,
                                  .quality = awj::encoding_defaults::default_jpegli_quality,
-                                 .speed = awj::default_speed_for(awj::OutputFormat::jpgli),
+                                 .speed = awj::default_speed_for(awj::OutputFormat::jpg),
                                  .resources = awj::ResourcePlan{
                                      .file_parallelism = 1,
                                      .encoder_threads_per_file = 1,
@@ -1290,7 +1286,7 @@ int main(int argc, char** argv) {
   }
   cfg.strip_metadata = false;
 
-  cfg.output_format = awj::OutputFormat::jpgli;
+  cfg.output_format = awj::OutputFormat::jpg;
   cfg.quality = awj::encoding_defaults::default_jpegli_quality;
   cfg.bit_depth = 8;
   cfg.visual_quality = {};
@@ -1335,7 +1331,7 @@ int main(int argc, char** argv) {
     for (const bool search : {false, true}) {
       auto options = awj::default_app_config();
       options.input_path = source;
-      options.output_format = awj::OutputFormat::jpgli;
+      options.output_format = awj::OutputFormat::jpg;
       options.output_dir = output / (search ? "jpeg-auto-search" : "jpeg-auto") / source.stem();
       options.quality = 85;
       if (search) options.visual_quality = 30;
@@ -1375,7 +1371,7 @@ int main(int argc, char** argv) {
   for (const auto mode : {awj::ChromaMode::yuv420, awj::ChromaMode::yuv422, awj::ChromaMode::yuv444}) {
     const auto seed = root / awj::compat::format("source-yuv-{}.jpg", awj::chroma_mode_name(mode));
     auto bytes = source_jpeg_encoder.encode(make_alpha_test_image(), awj::NativeEncodeSettings{
-        .output_format = awj::OutputFormat::jpgli, .quality = 95, .chroma_mode = mode,
+        .output_format = awj::OutputFormat::jpg, .quality = 95, .chroma_mode = mode,
         .strip_metadata = true});
     if (!bytes) return fail(bytes.error());
     { std::ofstream file{seed, std::ios::binary}; file.write(
@@ -1390,14 +1386,15 @@ int main(int argc, char** argv) {
                                   awj::PixelFormat::gray, awj::PixelFormat::unknown}) {
     const auto seed = root / awj::compat::format("source-{}.tif", static_cast<int>(source_format));
     if (!write_source_tiff(seed, source_format)) return fail("failed to create TIFF source provenance fixture.");
-    if (const int result = exercise_auto(seed, source_format, awj::ChromaMode::yuv444)) return result;
+    const auto expected = source_format == awj::PixelFormat::gray ? awj::ChromaMode::yuv420 : awj::ChromaMode::yuv444;
+    if (const int result = exercise_auto(seed, source_format, expected)) return result;
   }
   const auto sampling_csv_dir = output / "jpeg-auto-summary";
   if (auto written = awj::write_csv(sampling_csv_dir, sampling_results); !written) return fail(written.error());
   if (!csv_sampling_matches(read_text(sampling_csv_dir / "log" / "summery.csv"), sampling_results))
     return fail("JPEG requested/applied sampling CSV columns disagree with encoded SOFs.");
   auto invalid_jpeg = awj::default_app_config();
-  invalid_jpeg.output_format = awj::OutputFormat::jpgli;
+  invalid_jpeg.output_format = awj::OutputFormat::jpg;
   invalid_jpeg.chroma_mode = awj::ChromaMode::yuv400;
   invalid_jpeg.output_dir = output / "jpeg-reject-400";
   awj::NativeBackend rejected_400{invalid_jpeg, logger, awj::ResourcePlan{
@@ -1480,8 +1477,8 @@ int main(int argc, char** argv) {
   source_representation_cfg.chroma_mode = awj::ChromaMode::auto_keep;
   source_representation_cfg.bit_depth = {};
   source_representation_cfg.quality = 70;
-  source_representation_cfg.avif_color_representation =
-      awj::AvifColorRepresentation::source;
+  source_representation_cfg.color_representation =
+      awj::ColorRepresentation::source;
   awj::NativeBackend source_representation_backend{
       source_representation_cfg, logger,
       awj::ResourcePlan{.file_parallelism = 1,

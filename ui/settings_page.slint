@@ -24,6 +24,7 @@ export component SettingsPage inherits ScrollView {
     in-out property <bool> only-show-changelog-after-update;
     callback only-show-changelog-after-update-requested(bool);
     in-out property <int> language-index;
+    in-out property <int> language-preference;
     callback language-selection-requested(int);
     in property <length> page-gap;
     in property <color> panel-bg;
@@ -107,8 +108,8 @@ export component SettingsPage inherits ScrollView {
                         popup-requested => { root.combo-popup-requested(); }
                         popup-finished => { root.combo-popup-finished(); }
                         // 语言名一律用它自己的语言书写，所以这两项刻意不包 @tr()。
-                        model: [{ text: "中文", enabled: true }, { text: "English", enabled: true }];
-                        current-index <=> root.language-index;
+                        model: [{ text: "中文", enabled: true }, { text: "English", enabled: true }, { text: @tr("系统默认"), enabled: true }];
+                        current-index <=> root.language-preference;
                         horizontal-stretch: 1;
                         normal-background: root.combo-bg;
                         hover-background: root.combo-bg-hover;

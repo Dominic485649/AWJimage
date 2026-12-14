@@ -672,7 +672,8 @@ awj::compat::expected<fs::path, std::string> executable_path() {
     const DWORD length = GetModuleFileNameW(nullptr, buffer.data(),
                                             static_cast<DWORD>(buffer.size()));
     if (length == 0) {
-      return awj::compat::unexpected{awj::compat::format("获取程序路径失败: {}",
+      return awj::compat::unexpected{awj::message_format("获取程序路径失败: {}",
+        "Cannot resolve executable path. {}",
                                          win32_error_message(GetLastError()))};
     }
     if (length < buffer.size()) {
@@ -681,7 +682,7 @@ awj::compat::expected<fs::path, std::string> executable_path() {
     }
     if (buffer.size() >
         static_cast<std::size_t>(std::numeric_limits<DWORD>::max() / 2)) {
-      return awj::compat::unexpected{"程序路径超过 Win32 API 长度限制。"};
+      return awj::compat::unexpected{awj::message("程序路径超过 Win32 API 长度限制。", "Executable path exceeds the Windows limit.")};
     }
     buffer.assign(buffer.size() * 2, L'\0');
   }
@@ -690,7 +691,8 @@ awj::compat::expected<fs::path, std::string> executable_path() {
   while (true) {
     const auto length = ::readlink("/proc/self/exe", buffer.data(), buffer.size());
     if (length < 0) {
-      return awj::compat::unexpected{awj::compat::format("获取程序路径失败: {}",
+      return awj::compat::unexpected{awj::message_format("获取程序路径失败: {}",
+        "Cannot resolve executable path. {}",
                                          posix_error_message(errno))};
     }
     if (static_cast<std::size_t>(length) < buffer.size()) {
@@ -698,7 +700,7 @@ awj::compat::expected<fs::path, std::string> executable_path() {
       return fs::path{buffer};
     }
     if (buffer.size() > 1024u * 1024u) {
-      return awj::compat::unexpected{"程序路径超过运行时长度限制。"};
+      return awj::compat::unexpected{awj::message("程序路径超过运行时长度限制。", "Executable path exceeds the runtime limit.")};
     }
     buffer.assign(buffer.size() * 2, '\0');
   }
@@ -766,10 +768,10 @@ awj::compat::expected<fs::path, std::string> prepare_log_directory(const fs::pat
   std::error_code ec;
   const auto directory = absolute_path_preserving_components(output_dir / L"log", ec);
   if (ec || !safe_unlinked_path(directory, true))
-    return awj::compat::unexpected{"日志目录不是安全的普通目录，已保留原路径。"};
+    return awj::compat::unexpected{awj::message("日志目录不是安全的普通目录，已保留原路径。", "Unsafe log directory. Existing path retained.")};
   fs::create_directories(directory, ec);
   if (ec || !safe_unlinked_path(directory, true))
-    return awj::compat::unexpected{"无法安全创建日志目录，已保留原路径。"};
+    return awj::compat::unexpected{awj::message("无法安全创建日志目录，已保留原路径。", "Cannot create the log directory safely. Existing path retained.")};
   return directory;
 }
 
@@ -985,7 +987,7 @@ class FileLogger {
     try {
       auto directory = core_detail::prepare_log_directory(output_dir);
       if (!directory) {
-        disable_with_error("无法安全创建日志目录。", [&] { return directory.error(); });
+        disable_with_error(awj::message("无法安全创建日志目录。", "Cannot create log directory safely."), [&] { return directory.error(); });
         return;
       }
       log_dir_ = std::move(*directory);
@@ -993,44 +995,48 @@ class FileLogger {
       lock_file_ = log_dir_ / L".awj.log.lock";
       std::error_code ec;
       if (!interprocess_lock_.open(lock_file_)) {
-        disable_with_error("无法创建日志锁文件。", [&] {
-          return awj::compat::format("无法创建日志锁文件 {}",
+        disable_with_error(awj::message("无法创建日志锁文件。", "Could not create log lock."), [&] {
+          return awj::message_format("无法创建日志锁文件 {}",
+        "Could not create log lock {}",
                              display_path_for_user(lock_file_));
         });
         return;
       }
       core_detail::ScopedLogFileLock file_lock{interprocess_lock_};
       if (!file_lock) {
-        disable_with_error("无法锁定日志文件。", [&] {
-          return awj::compat::format("无法锁定日志文件 {}",
+        disable_with_error(awj::message("无法锁定日志文件。", "Cannot lock log file."), [&] {
+          return awj::message_format("无法锁定日志文件 {}",
+        "Cannot lock log file {}",
                              display_path_for_user(log_file_));
         });
         return;
       }
       if (!core_detail::safe_unlinked_path(log_file_, false)) {
-        disable_with_error("日志路径不安全，已保留原文件。", [] {
-          return std::string{"日志路径不安全，已保留原文件。"};
+        disable_with_error(awj::message("日志路径不安全，已保留原文件。", "Unsafe log path. Existing file retained."), [] {
+          return std::string{awj::message("日志路径不安全，已保留原文件。", "Unsafe log path. Existing file retained.")};
         });
         return;
       }
       const bool log_exists = fs::exists(log_file_, ec);
       if (ec) {
-        disable_with_error("无法检查日志文件。", [&] {
-          return awj::compat::format("无法检查日志文件 {}: {}",
+        disable_with_error(awj::message("无法检查日志文件。", "Cannot inspect log file."), [&] {
+          return awj::message_format("无法检查日志文件 {}: {}",
+        "Cannot inspect log file {}. {}",
                              display_path_for_user(log_file_), ec.message());
         });
         return;
       }
       if (log_exists && !core_detail::valid_existing_log(log_file_)) {
-        disable_with_error("日志文件内容无法识别，已保留原文件。", [] {
-          return std::string{"日志文件内容无法识别，已保留原文件。"};
+        disable_with_error(awj::message("日志文件内容无法识别，已保留原文件。", "Unrecognized log contents. Existing file retained."), [] {
+          return std::string{awj::message("日志文件内容无法识别，已保留原文件。", "Unrecognized log contents. Existing file retained.")};
         });
         return;
       }
       stream_.open(log_file_, std::ios::binary | std::ios::app);
       if (!stream_) {
-        disable_with_error("无法写入日志文件。", [&] {
-          return awj::compat::format("无法写入日志文件 {}",
+        disable_with_error(awj::message("无法写入日志文件。", "Cannot write log file."), [&] {
+          return awj::message_format("无法写入日志文件 {}",
+        "Cannot write log file {}",
                              display_path_for_user(log_file_));
         });
         return;
@@ -1041,14 +1047,15 @@ class FileLogger {
                              now);
       stream_.flush();
       if (!stream_) {
-        disable_with_error("无法写入日志文件。", [&] {
-          return awj::compat::format("无法写入日志文件 {}",
+        disable_with_error(awj::message("无法写入日志文件。", "Cannot write log file."), [&] {
+          return awj::message_format("无法写入日志文件 {}",
+        "Cannot write log file {}",
                              display_path_for_user(log_file_));
         });
       }
     } catch (...) {
-      disable_with_error("初始化日志失败。",
-                         [] { return std::string{"初始化日志失败。"}; });
+      disable_with_error(awj::message("初始化日志失败。", "Cannot initialize logging."),
+                         [] { return std::string{awj::message("初始化日志失败。", "Cannot initialize logging.")}; });
     }
   }
 
@@ -1091,8 +1098,9 @@ class FileLogger {
       }
       core_detail::ScopedLogFileLock file_lock{interprocess_lock_};
       if (!file_lock) {
-        disable_with_error("无法锁定日志文件。", [&] {
-          return awj::compat::format("无法锁定日志文件 {}",
+        disable_with_error(awj::message("无法锁定日志文件。", "Cannot lock log file."), [&] {
+          return awj::message_format("无法锁定日志文件 {}",
+        "Cannot lock log file {}",
                              display_path_for_user(log_file_));
         });
         return;
@@ -1112,16 +1120,17 @@ class FileLogger {
       stream_ << awj::compat::format("[{:%F %T}] [{}] {}\n", now, level, message);
       stream_.flush();
       if (!stream_) {
-        disable_with_error("无法写入日志文件。", [&] {
-          return awj::compat::format("无法写入日志文件 {}",
+        disable_with_error(awj::message("无法写入日志文件。", "Cannot write log file."), [&] {
+          return awj::message_format("无法写入日志文件 {}",
+        "Cannot write log file {}",
                              display_path_for_user(log_file_));
         });
       }
     } catch (...) {
       try {
         std::scoped_lock lock{mutex_};
-        disable_with_error("日志写入失败。",
-                           [] { return std::string{"日志写入失败。"}; });
+        disable_with_error(awj::message("日志写入失败。", "Failed to write log."),
+                           [] { return std::string{awj::message("日志写入失败。", "Failed to write log.")}; });
       } catch (...) {
       }
     }
@@ -1197,7 +1206,7 @@ std::wstring output_extension_for(OutputFormat format) {
       return L".webp";
     case OutputFormat::jxl:
       return L".jxl";
-    case OutputFormat::jpgli:
+    case OutputFormat::jpg:
       return L".jpg";
   }
   return L".avif";
@@ -1221,7 +1230,7 @@ std::string output_format_name(OutputFormat format) {
       return "WEBP";
     case OutputFormat::jxl:
       return "JXL";
-    case OutputFormat::jpgli:
+    case OutputFormat::jpg:
       return "JPG";
   }
   return "AVIF";
@@ -1254,7 +1263,8 @@ awj::compat::expected<void, std::string> check_scanned_input_file_size(
     const fs::path& path, std::uintmax_t bytes) {
   if (bytes >
       static_cast<std::uintmax_t>(encoding_defaults::effective_max_input_file_bytes())) {
-    return awj::compat::unexpected{awj::compat::format("输入文件超过当前输入上限: {}。",
+    return awj::compat::unexpected{awj::message_format("输入文件超过当前输入上限: {}。",
+        "Input file exceeds the configured limit. {}",
                                        display_path_for_user(path))};
   }
   return {};
@@ -1264,7 +1274,7 @@ awj::compat::expected<void, std::string> file_hash_token(const fs::path& path,
                                                  std::wstring& out,
                                                  awj::compat::stop_token stop = {}) {
   try {
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     constexpr std::uint64_t offset = 14695981039346656037ull;
     constexpr std::uint64_t prime = 1099511628211ull;
     std::uint64_t hash = offset;
@@ -1272,35 +1282,35 @@ awj::compat::expected<void, std::string> file_hash_token(const fs::path& path,
     std::error_code ec;
     const auto file_size = fs::file_size(path, ec);
     if (ec) {
-      return awj::compat::unexpected{awj::compat::format(
-          "读取用于 {{hash}}/{{hash8}} 的文件大小失败: {}；系统错误：{}。",
+      return awj::compat::unexpected{awj::message_format("读取用于 {{hash}}/{{hash8}} 的文件大小失败: {}；系统错误：{}。",
+        "Cannot read size of {} for hashing. {}",
           display_path_for_user(path), ec.message())};
     }
     if (file_size > encoding_defaults::effective_max_input_file_bytes()) {
-      return awj::compat::unexpected{awj::compat::format(
-          "用于 {{hash}}/{{hash8}} 的输入文件超过当前输入上限: {}。",
+      return awj::compat::unexpected{awj::message_format("用于 {{hash}}/{{hash8}} 的输入文件超过当前输入上限: {}。",
+        "File exceeds input limit for hashing. {}",
           display_path_for_user(path))};
     }
     std::uint64_t hashed_bytes = 0;
 
     std::ifstream stream{path, std::ios::binary};
     if (!stream) {
-      return awj::compat::unexpected{awj::compat::format(
-          "无法读取用于 {{hash}}/{{hash8}} 的文件内容: "
+      return awj::compat::unexpected{awj::message_format("无法读取用于 {{hash}}/{{hash8}} 的文件内容: "
           "{}。请检查文件是否仍存在、是否被占用，或当前用户是否有读取权限。",
+        "Cannot read {} for hashing.",
           display_path_for_user(path))};
     }
 
     std::array<char, 64 * 1024> buffer{};
     while (stream) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
       const auto read = stream.gcount();
       const auto chunk_bytes = static_cast<std::uint64_t>(read);
       if (!encoding_defaults::byte_sum_fits(hashed_bytes, chunk_bytes,
                                             encoding_defaults::effective_max_input_file_bytes())) {
-        return awj::compat::unexpected{awj::compat::format(
-            "用于 {{hash}}/{{hash8}} 的输入文件超过当前输入上限: {}。",
+        return awj::compat::unexpected{awj::message_format("用于 {{hash}}/{{hash8}} 的输入文件超过当前输入上限: {}。",
+        "File exceeds input limit for hashing. {}",
             display_path_for_user(path))};
       }
       hashed_bytes += chunk_bytes;
@@ -1310,18 +1320,18 @@ awj::compat::expected<void, std::string> file_hash_token(const fs::path& path,
       }
     }
     if (!stream.eof()) {
-      return awj::compat::unexpected{awj::compat::format(
-          "读取文件哈希时发生 I/O 错误: {}。请检查磁盘、权限或杀毒软件拦截。",
+      return awj::compat::unexpected{awj::message_format("读取文件哈希时发生 I/O 错误: {}。请检查磁盘、权限或杀毒软件拦截。",
+        "I/O error hashing {}.",
           display_path_for_user(path))};
     }
     out = awj::compat::format(L"{:016x}", hash);
     return {};
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"读取文件哈希时内存不足。"};
+    return awj::compat::unexpected{awj::message("读取文件哈希时内存不足。", "Insufficient memory for hashing.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"读取文件哈希时数据超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("读取文件哈希时数据超过运行时限制。", "Input exceeds runtime hashing limits.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"读取文件哈希时文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("读取文件哈希时文件系统访问失败。", "Filesystem error during hashing.")};
   }
 }
 
@@ -1447,22 +1457,25 @@ std::array<unsigned char, 32> sha256_final(Sha256State& state) noexcept {
 awj::compat::expected<std::string, std::string> file_sha256_hex(
     const fs::path& path, awj::compat::stop_token stop = {}) {
   try {
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     std::error_code ec;
     if (!fs::is_regular_file(path, ec) || ec) {
       return awj::compat::unexpected{
-          awj::compat::format("无法计算 SHA-256，路径不是文件或不可访问: {}。",
+          awj::message_format("无法计算 SHA-256，路径不是文件或不可访问: {}。",
+        "Not a readable file for SHA-256. {}",
                       display_path_for_user(path))};
     }
     const auto file_size = fs::file_size(path, ec);
     if (ec) {
       return awj::compat::unexpected{
-          awj::compat::format("读取 SHA-256 文件大小失败: {}；系统错误：{}。",
+          awj::message_format("读取 SHA-256 文件大小失败: {}；系统错误：{}。",
+        "Cannot read size of {} for SHA-256. {}",
                       display_path_for_user(path), ec.message())};
     }
     if (file_size > encoding_defaults::effective_max_input_file_bytes()) {
       return awj::compat::unexpected{
-          awj::compat::format("用于 SHA-256 的文件超过当前输入上限: {}。",
+          awj::message_format("用于 SHA-256 的文件超过当前输入上限: {}。",
+        "File exceeds SHA-256 input limit. {}",
                       display_path_for_user(path))};
     }
 
@@ -1470,7 +1483,7 @@ awj::compat::expected<std::string, std::string> file_sha256_hex(
     BCRYPT_ALG_HANDLE algorithm{};
     if (!bcrypt_success(BCryptOpenAlgorithmProvider(
             &algorithm, kBcryptSha256Algorithm, nullptr, 0))) {
-      return awj::compat::unexpected{"初始化 SHA-256 算法失败。"};
+      return awj::compat::unexpected{awj::message("初始化 SHA-256 算法失败。", "Cannot initialize SHA-256.")};
     }
     struct AlgorithmCloser {
       BCRYPT_ALG_HANDLE handle{};
@@ -1487,21 +1500,21 @@ awj::compat::expected<std::string, std::string> file_sha256_hex(
             BCryptGetProperty(algorithm, kBcryptObjectLength,
                               reinterpret_cast<PUCHAR>(&object_length),
                               sizeof(object_length), &property_size, 0))) {
-      return awj::compat::unexpected{"读取 SHA-256 对象长度失败。"};
+      return awj::compat::unexpected{awj::message("读取 SHA-256 对象长度失败。", "Cannot read SHA-256 object length.")};
     }
     DWORD hash_length{};
     if (!bcrypt_success(
             BCryptGetProperty(algorithm, kBcryptHashLength,
                               reinterpret_cast<PUCHAR>(&hash_length),
                               sizeof(hash_length), &property_size, 0))) {
-      return awj::compat::unexpected{"读取 SHA-256 输出长度失败。"};
+      return awj::compat::unexpected{awj::message("读取 SHA-256 输出长度失败。", "Cannot read SHA-256 output length.")};
     }
 
     std::vector<unsigned char> object(object_length);
     BCRYPT_HASH_HANDLE hash{};
     if (!bcrypt_success(BCryptCreateHash(algorithm, &hash, object.data(),
                                          object_length, nullptr, 0, 0))) {
-      return awj::compat::unexpected{"创建 SHA-256 状态失败。"};
+      return awj::compat::unexpected{awj::message("创建 SHA-256 状态失败。", "Cannot create SHA-256 state.")};
     }
     struct HashCloser {
       BCRYPT_HASH_HANDLE handle{};
@@ -1515,59 +1528,64 @@ awj::compat::expected<std::string, std::string> file_sha256_hex(
     std::ifstream stream{path, std::ios::binary};
     if (!stream) {
       return awj::compat::unexpected{
-          awj::compat::format("无法读取用于 SHA-256 的文件内容: {}。",
+          awj::message_format("无法读取用于 SHA-256 的文件内容: {}。",
+        "Cannot read {} for SHA-256.",
                       display_path_for_user(path))};
     }
     std::array<char, 64 * 1024> buffer{};
     std::uint64_t hashed_bytes = 0;
     while (stream) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
       const auto read = stream.gcount();
       const auto chunk_bytes = static_cast<std::uint64_t>(read);
       if (!encoding_defaults::byte_sum_fits(hashed_bytes, chunk_bytes,
                                             encoding_defaults::effective_max_input_file_bytes())) {
         return awj::compat::unexpected{
-            awj::compat::format("用于 SHA-256 的文件超过当前输入上限: {}。",
+            awj::message_format("用于 SHA-256 的文件超过当前输入上限: {}。",
+        "File exceeds SHA-256 input limit. {}",
                         display_path_for_user(path))};
       }
       hashed_bytes += chunk_bytes;
       if (read > 0 && !bcrypt_success(BCryptHashData(
                           hash, reinterpret_cast<PUCHAR>(buffer.data()),
                           static_cast<ULONG>(read), 0))) {
-        return awj::compat::unexpected{"更新 SHA-256 状态失败。"};
+        return awj::compat::unexpected{awj::message("更新 SHA-256 状态失败。", "Failed to update SHA-256.")};
       }
     }
     if (!stream.eof()) {
       return awj::compat::unexpected{
-          awj::compat::format("读取 SHA-256 文件时发生 I/O 错误: {}。",
+          awj::message_format("读取 SHA-256 文件时发生 I/O 错误: {}。",
+        "I/O error hashing {}.",
                       display_path_for_user(path))};
     }
 
     std::vector<unsigned char> digest(hash_length);
     if (!bcrypt_success(
             BCryptFinishHash(hash, digest.data(), hash_length, 0))) {
-      return awj::compat::unexpected{"完成 SHA-256 计算失败。"};
+      return awj::compat::unexpected{awj::message("完成 SHA-256 计算失败。", "Cannot finish SHA-256 digest.")};
     }
 #else
     std::ifstream stream{path, std::ios::binary};
     if (!stream) {
       return awj::compat::unexpected{
-          awj::compat::format("无法读取用于 SHA-256 的文件内容: {}。",
+          awj::message_format("无法读取用于 SHA-256 的文件内容: {}。",
+        "Cannot read {} for SHA-256.",
                       display_path_for_user(path))};
     }
     core_detail::Sha256State state{};
     std::array<char, 64 * 1024> buffer{};
     std::uint64_t hashed_bytes = 0;
     while (stream) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
       const auto read = stream.gcount();
       const auto chunk_bytes = static_cast<std::uint64_t>(read);
       if (!encoding_defaults::byte_sum_fits(hashed_bytes, chunk_bytes,
                                            encoding_defaults::effective_max_input_file_bytes())) {
         return awj::compat::unexpected{
-            awj::compat::format("用于 SHA-256 的文件超过当前输入上限: {}。",
+            awj::message_format("用于 SHA-256 的文件超过当前输入上限: {}。",
+        "File exceeds SHA-256 input limit. {}",
                         display_path_for_user(path))};
       }
       hashed_bytes += chunk_bytes;
@@ -1579,7 +1597,8 @@ awj::compat::expected<std::string, std::string> file_sha256_hex(
     }
     if (!stream.eof()) {
       return awj::compat::unexpected{
-          awj::compat::format("读取 SHA-256 文件时发生 I/O 错误: {}。",
+          awj::message_format("读取 SHA-256 文件时发生 I/O 错误: {}。",
+        "I/O error hashing {}.",
                       display_path_for_user(path))};
     }
     const auto digest = core_detail::sha256_final(state);
@@ -1591,11 +1610,11 @@ awj::compat::expected<std::string, std::string> file_sha256_hex(
     }
     return out;
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"计算 SHA-256 时内存不足。"};
+    return awj::compat::unexpected{awj::message("计算 SHA-256 时内存不足。", "Insufficient memory for SHA-256.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"计算 SHA-256 时数据超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("计算 SHA-256 时数据超过运行时限制。", "Input exceeds SHA-256 runtime limits.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"计算 SHA-256 时文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("计算 SHA-256 时文件系统访问失败。", "Filesystem error computing SHA-256.")};
   }
 }
 
@@ -1655,21 +1674,21 @@ fs::path planned_output_path_for(const AppConfig& cfg, const ImageFile& image) {
 awj::compat::expected<void, std::string> apply_source_extension_disambiguation(
     const AppConfig& cfg, std::vector<ImageFile>& files,
     awj::compat::stop_token stop = {}) {
-  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+  if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
   // 例如 1.jpg 和 1.bmp 都套用 {name}<输出扩展名>
   // 时会同名；保留源扩展避免互相覆盖。
   std::unordered_map<PathText, std::vector<std::size_t>> by_output;
   try {
     by_output.reserve(files.size());
     for (std::size_t i = 0, count = files.size(); i < count; ++i) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       by_output[normalized_lower_path_key(
                     planned_output_path_for(cfg, files[i]))]
           .push_back(i);
     }
 
     for (const auto& [_, indices] : by_output) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       if (indices.size() < 2) {
         continue;
       }
@@ -1693,11 +1712,11 @@ awj::compat::expected<void, std::string> apply_source_extension_disambiguation(
       }
     }
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"输出路径冲突检测内存不足。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测内存不足。", "Insufficient memory to check output collisions.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"输出路径冲突检测数量超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测数量超过运行时限制。", "Too many output paths to check.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"输出路径冲突检测文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测文件系统访问失败。", "Filesystem error checking output collisions.")};
   }
   return {};
 }
@@ -1793,7 +1812,7 @@ awj::compat::expected<fs::path, std::string> resolve_collision_output_path(
       }
       std::error_code key_ec;
       const auto absolute = fs::weakly_canonical(path, key_ec);
-      if (key_ec) return awj::compat::unexpected{"无法规范化输出预留路径。"};
+      if (key_ec) return awj::compat::unexpected{awj::message("无法规范化输出预留路径。", "Cannot normalize reserved output path.")};
       auto key = normalized_lower_path_key(absolute);
       if (key.empty()) {
         return false;
@@ -1818,7 +1837,8 @@ awj::compat::expected<fs::path, std::string> resolve_collision_output_path(
       const auto status = fs::symlink_status(path, ec);
       if (ec == std::errc::no_such_file_or_directory) ec.clear();
       if (ec) {
-        return awj::compat::unexpected{awj::compat::format("无法检查输出路径 {}: {}",
+        return awj::compat::unexpected{awj::message_format("无法检查输出路径 {}: {}",
+        "Cannot check output path {}. {}",
                                            display_path_for_user(path),
                                            ec.message())};
       }
@@ -1877,7 +1897,8 @@ awj::compat::expected<fs::path, std::string> resolve_collision_output_path(
       } else if (*available) {
         return fallback;
       }
-      return awj::compat::unexpected{awj::compat::format("无法找到可用输出路径: {}",
+      return awj::compat::unexpected{awj::message_format("无法找到可用输出路径: {}",
+        "No available output path for {}.",
                                          display_path_for_user(planned))};
     }
 
@@ -1905,21 +1926,22 @@ awj::compat::expected<fs::path, std::string> resolve_collision_output_path(
     } else if (*available) {
       return fallback;
     }
-    return awj::compat::unexpected{awj::compat::format("无法找到可用输出路径: {}",
+    return awj::compat::unexpected{awj::message_format("无法找到可用输出路径: {}",
+        "No available output path for {}.",
                                        display_path_for_user(planned))};
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"输出路径冲突检测内存不足。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测内存不足。", "Insufficient memory to check output collisions.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"输出路径冲突检测数量超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测数量超过运行时限制。", "Too many output paths to check.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"输出路径冲突检测文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测文件系统访问失败。", "Filesystem error checking output collisions.")};
   }
 }
 
 awj::compat::expected<void, std::string> resolve_batch_output_paths(
     const AppConfig& cfg, std::vector<ImageFile>& files,
     awj::compat::stop_token stop = {}) {
-  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+  if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
   if (cfg.collision_mode != CollisionMode::suffix_time &&
       cfg.collision_mode != CollisionMode::suffix_random &&
       cfg.collision_mode != CollisionMode::suffix_number) {
@@ -1932,14 +1954,14 @@ awj::compat::expected<void, std::string> resolve_batch_output_paths(
     // Reserve every input before selecting any output, including inputs that
     // disappear after scanning and path aliases through an existing parent.
     for (const auto& image : files) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       std::error_code ec;
       const auto input = fs::weakly_canonical(image.path, ec);
-      if (ec) return awj::compat::unexpected{"无法规范化输入保护路径。"};
+      if (ec) return awj::compat::unexpected{awj::message("无法规范化输入保护路径。", "Cannot normalize protected input path.")};
       reserved_outputs.try_emplace(normalized_lower_path_key(input), 0);
     }
     for (auto& image : files) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       auto output = resolve_collision_output_path(
           output_path_for(cfg, image), cfg.collision_mode, &reserved_outputs,
           output_extension_for(cfg));
@@ -1950,11 +1972,11 @@ awj::compat::expected<void, std::string> resolve_batch_output_paths(
       image.output_path_resolved = true;
     }
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"输出路径冲突检测内存不足。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测内存不足。", "Insufficient memory to check output collisions.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"输出路径冲突检测数量超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测数量超过运行时限制。", "Too many output paths to check.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"输出路径冲突检测文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("输出路径冲突检测文件系统访问失败。", "Filesystem error checking output collisions.")};
   }
   return {};
 }
@@ -1962,22 +1984,22 @@ awj::compat::expected<void, std::string> resolve_batch_output_paths(
 awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
                                              std::vector<ImageFile>& files,
                                              awj::compat::stop_token stop = {}) {
-  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+  if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
   // 输入可以是单张图片或一个目录。这里不再抛异常，而是把失败原因、路径和建议
   // 作为 awj::compat::expected 的 error 返回给 CLI/UI，避免用户只看到“未知异常”。
   std::error_code ec;
   const auto input_path = long_existing_path_or_self(cfg.input_path);
   const bool exists = fs::exists(input_path, ec);
   if (ec) {
-    return awj::compat::unexpected{awj::compat::format(
-        "检查输入路径失败: "
+    return awj::compat::unexpected{awj::message_format("检查输入路径失败: "
         "{}；系统错误：{}。请确认路径可访问，或尝试用管理员权限/本地磁盘路径。",
+        "Cannot inspect input {}. {}",
         display_path_for_user(input_path), ec.message())};
   }
   if (!exists) {
-    return awj::compat::unexpected{awj::compat::format(
-        "输入路径不存在: "
+    return awj::compat::unexpected{awj::message_format("输入路径不存在: "
         "{}。请检查路径是否写错、盘符是否挂载，或文件是否已被移动。",
+        "Input path does not exist: {}",
         display_path_for_user(input_path))};
   }
 
@@ -2013,14 +2035,16 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
 
   if (fs::is_regular_file(input_path, ec) && !ec) {
     if (!is_supported_image_extension(input_path)) {
-      return awj::compat::unexpected{awj::compat::format("输入文件格式不受支持: {}。支持 {}。",
+      return awj::compat::unexpected{awj::message_format("输入文件格式不受支持: {}。支持 {}。",
+        "Unsupported input format: {}",
                                          display_path_for_user(input_path),
                                          kSupportedImageExtensionsText)};
     }
     auto bytes = fs::file_size(input_path, ec);
     if (ec) {
       return awj::compat::unexpected{
-          awj::compat::format("读取输入文件大小失败: {}；系统错误：{}。",
+          awj::message_format("读取输入文件大小失败: {}；系统错误：{}。",
+        "Cannot read size of {}. {}",
                       display_path_for_user(input_path), ec.message())};
     }
     if (auto within_limit = check_scanned_input_file_size(input_path, bytes);
@@ -2039,9 +2063,9 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
       files.push_back(make_image_file(0, input_path, {}, bytes, rng,
                                       std::move(hash), std::move(sha256)));
     } catch (const std::bad_alloc&) {
-      return awj::compat::unexpected{"文件列表内存不足，无法记录输入图片。"};
+      return awj::compat::unexpected{awj::message("文件列表内存不足，无法记录输入图片。", "Insufficient memory to list input images.")};
     } catch (const std::length_error&) {
-      return awj::compat::unexpected{"文件列表数量超过运行时限制。"};
+      return awj::compat::unexpected{awj::message("文件列表数量超过运行时限制。", "Too many input files.")};
     }
     if (auto disambiguated = apply_source_extension_disambiguation(cfg, files, stop);
         !disambiguated) {
@@ -2055,18 +2079,20 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
 
   if (ec) {
     return awj::compat::unexpected{
-        awj::compat::format("判断输入路径类型失败: {}；系统错误：{}。",
+        awj::message_format("判断输入路径类型失败: {}；系统错误：{}。",
+        "Cannot determine input type of {}. {}",
                     display_path_for_user(input_path), ec.message())};
   }
   const auto input_is_directory = fs::is_directory(input_path, ec);
   if (ec) {
     return awj::compat::unexpected{
-        awj::compat::format("判断输入路径类型失败: {}；系统错误：{}。",
+        awj::message_format("判断输入路径类型失败: {}；系统错误：{}。",
+        "Cannot determine input type of {}. {}",
                     display_path_for_user(input_path), ec.message())};
   }
   if (!input_is_directory) {
-    return awj::compat::unexpected{awj::compat::format(
-        "输入路径不是文件或文件夹: {}。请确认输入模式和实际路径一致。",
+    return awj::compat::unexpected{awj::message_format("输入路径不是文件或文件夹: {}。请确认输入模式和实际路径一致。",
+        "Input is not a file or directory: {}",
         display_path_for_user(input_path))};
   }
 
@@ -2076,12 +2102,13 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
   fs::recursive_directory_iterator it{
       input_path, fs::directory_options::skip_permission_denied, ec};
   if (ec) {
-    return awj::compat::unexpected{awj::compat::format("扫描输入目录失败: {}；系统错误：{}。",
+    return awj::compat::unexpected{awj::message_format("扫描输入目录失败: {}；系统错误：{}。",
+        "Cannot scan input directory {}. {}",
                                        display_path_for_user(input_path),
                                        ec.message())};
   }
   for (fs::recursive_directory_iterator end; it != end; it.increment(ec)) {
-    if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     if (ec) {
       ++skipped_access;
       ec.clear();
@@ -2139,21 +2166,21 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
           files.size(), image_path, relative_output_dir(input_path, image_path),
           bytes, rng, std::move(hash), std::move(sha256)));
     } catch (const std::bad_alloc&) {
-      return awj::compat::unexpected{"文件列表内存不足，无法继续扫描输入目录。"};
+      return awj::compat::unexpected{awj::message("文件列表内存不足，无法继续扫描输入目录。", "Insufficient memory to continue scanning.")};
     } catch (const std::length_error&) {
-      return awj::compat::unexpected{"文件列表数量超过运行时限制。"};
+      return awj::compat::unexpected{awj::message("文件列表数量超过运行时限制。", "Too many input files.")};
     }
     ec.clear();
   }
 
   if (files.empty() && skipped_access > 0) {
-    return awj::compat::unexpected{awj::compat::format(
-        "未找到可转换图片，并且扫描时跳过了 {} "
+    return awj::compat::unexpected{awj::message_format("未找到可转换图片，并且扫描时跳过了 {} "
         "个无权限或不可访问的条目。请检查目录权限或复制到本地目录后重试。",
+        "No convertible images found. Skipped {} inaccessible entries.",
         skipped_access)};
   }
 
-  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+  if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
   awj::compat::ranges::sort(files, [](const ImageFile& left, const ImageFile& right) {
     return normalized_lower_path_key(left.path) <
            normalized_lower_path_key(right.path);
@@ -2176,7 +2203,7 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
                                              std::span<const fs::path> input_paths,
                                              std::vector<ImageFile>& files,
                                              awj::compat::stop_token stop = {}) {
-  if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+  if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
   if (input_paths.empty()) {
     return scan_images(cfg, files, stop);
   }
@@ -2191,7 +2218,7 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
   try {
     seen.reserve(input_paths.size());
     for (const auto& raw_input : input_paths) {
-      if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+      if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
       auto one_cfg = cfg;
       one_cfg.input_path = raw_input;
       std::vector<ImageFile> batch;
@@ -2202,7 +2229,7 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
       std::error_code type_ec;
       const bool input_is_file = fs::is_regular_file(input_path, type_ec) && !type_ec;
       for (auto& image : batch) {
-        if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+        if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
         const auto key = normalized_lower_path_key(image.path);
         if (!key.empty() && !seen.insert(key).second) {
           continue;
@@ -2239,11 +2266,11 @@ awj::compat::expected<void, std::string> scan_images(const AppConfig& cfg,
     }
     return {};
   } catch (const std::bad_alloc&) {
-    return awj::compat::unexpected{"文件列表内存不足，无法记录多选图片。"};
+    return awj::compat::unexpected{awj::message("文件列表内存不足，无法记录多选图片。", "Insufficient memory to list selected files.")};
   } catch (const std::length_error&) {
-    return awj::compat::unexpected{"文件列表数量超过运行时限制。"};
+    return awj::compat::unexpected{awj::message("文件列表数量超过运行时限制。", "Too many input files.")};
   } catch (const std::filesystem::filesystem_error&) {
-    return awj::compat::unexpected{"扫描多选输入时文件系统访问失败。"};
+    return awj::compat::unexpected{awj::message("扫描多选输入时文件系统访问失败。", "Filesystem error scanning selected inputs.")};
   }
 }
 
@@ -2276,10 +2303,10 @@ std::wstring encode_params_token_for(const AppConfig& cfg) {
   if (cfg.bit_depth) {
     token += awj::compat::format(L"_{}", *cfg.bit_depth);
   }
-  if (cfg.output_format == OutputFormat::jpgli) {
+  if (cfg.output_format == OutputFormat::jpg) {
     token += awj::compat::format(L"_p{}", cfg.jpegli_progressive_level);
     token += cfg.jpegli_optimize_huffman ? L"_hopt" : L"_hfix";
-    if (cfg.jpegli_xyb) {
+    if (cfg.color_representation == ColorRepresentation::xyb) {
       token += L"_xyb";
     }
   }
@@ -2530,7 +2557,8 @@ awj::compat::expected<void, std::string> clear_transient_file_attributes(
   const DWORD attributes = GetFileAttributesW(path.c_str());
   if (attributes == INVALID_FILE_ATTRIBUTES) {
     const auto error = GetLastError();
-    return awj::compat::unexpected{awj::compat::format("无法读取{}属性 {}: {}", label,
+    return awj::compat::unexpected{awj::message_format("无法读取{}属性 {}: {}",
+        "Cannot read {} attributes for {}. {}", label,
                                        display_path_for_user(path),
                                        win32_error_message(error))};
   }
@@ -2544,7 +2572,8 @@ awj::compat::expected<void, std::string> clear_transient_file_attributes(
   }
   if (!SetFileAttributesW(path.c_str(), normalized_attributes)) {
     const auto error = GetLastError();
-    return awj::compat::unexpected{awj::compat::format("无法更新{}属性 {}: {}", label,
+    return awj::compat::unexpected{awj::message_format("无法更新{}属性 {}: {}",
+        "Cannot update {} attributes for {}. {}", label,
                                        display_path_for_user(path),
                                        win32_error_message(error))};
   }
@@ -2570,7 +2599,8 @@ awj::compat::expected<UniqueFileHandle, std::string> create_summary_csv_temp_fil
     }
     const auto error = GetLastError();
     if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) {
-      return awj::compat::unexpected{awj::compat::format("无法创建报告临时文件 {}: {}",
+      return awj::compat::unexpected{awj::message_format("无法创建报告临时文件 {}: {}",
+        "Cannot create temporary report {}. {}",
                                          display_path_for_user(path),
                                          win32_error_message(error))};
     }
@@ -2581,13 +2611,15 @@ awj::compat::expected<UniqueFileHandle, std::string> create_summary_csv_temp_fil
     }
     const int error = errno;
     if (error != EEXIST) {
-      return awj::compat::unexpected{awj::compat::format("无法创建报告临时文件 {}: {}",
+      return awj::compat::unexpected{awj::message_format("无法创建报告临时文件 {}: {}",
+        "Cannot create temporary report {}. {}",
                                          display_path_for_user(path),
                                          posix_error_message(error))};
     }
 #endif
   }
-  return awj::compat::unexpected{awj::compat::format("无法创建唯一报告临时文件: {}",
+  return awj::compat::unexpected{awj::message_format("无法创建唯一报告临时文件: {}",
+        "Cannot create a unique temporary report for {}.",
                                      display_path_for_user(output_dir))};
 }
 
@@ -2604,7 +2636,8 @@ class SummaryCsvWriter {
 
   SummaryCsvWriter& operator<<(const char* value) {
     if (value == nullptr) {
-      error_ = awj::compat::format("写入报告文件失败: {}",
+      error_ = awj::message_format("写入报告文件失败: {}",
+        "Failed to write report {}.",
                            display_path_for_user(report_path_));
       return *this;
     }
@@ -2643,25 +2676,29 @@ class SummaryCsvWriter {
     }
 #ifdef _WIN32
     if (!FlushFileBuffers(file_.get())) {
-      return awj::compat::unexpected{awj::compat::format("刷新报告文件失败: {}；系统错误：{}。",
+      return awj::compat::unexpected{awj::message_format("刷新报告文件失败: {}；系统错误：{}。",
+        "Cannot flush report {}. {}",
                                          display_path_for_user(report_path_),
                                          win32_error_message(GetLastError()))};
     }
     const HANDLE file_handle = file_.get();
     if (!CloseHandle(file_handle)) {
-      return awj::compat::unexpected{awj::compat::format("关闭报告文件失败: {}；系统错误：{}。",
+      return awj::compat::unexpected{awj::message_format("关闭报告文件失败: {}；系统错误：{}。",
+        "Cannot close report {}. {}",
                                          display_path_for_user(report_path_),
                                          win32_error_message(GetLastError()))};
     }
 #else
     const int file_handle = file_.get();
     if (::fsync(file_handle) != 0) {
-      return awj::compat::unexpected{awj::compat::format("刷新报告文件失败: {}；系统错误：{}。",
+      return awj::compat::unexpected{awj::message_format("刷新报告文件失败: {}；系统错误：{}。",
+        "Cannot flush report {}. {}",
                                          display_path_for_user(report_path_),
                                          posix_error_message(errno))};
     }
     if (::close(file_handle) != 0) {
-      return awj::compat::unexpected{awj::compat::format("关闭报告文件失败: {}；系统错误：{}。",
+      return awj::compat::unexpected{awj::message_format("关闭报告文件失败: {}；系统错误：{}。",
+        "Cannot close report {}. {}",
                                          display_path_for_user(report_path_),
                                          posix_error_message(errno))};
     }
@@ -2683,13 +2720,15 @@ class SummaryCsvWriter {
           std::min<std::size_t>(remaining, std::numeric_limits<DWORD>::max()));
       DWORD written = 0;
       if (!WriteFile(file_.get(), cursor, chunk, &written, nullptr)) {
-        error_ = awj::compat::format("写入报告文件失败: {}；系统错误：{}。",
+        error_ = awj::message_format("写入报告文件失败: {}；系统错误：{}。",
+        "Cannot write report {}. {}",
                              display_path_for_user(report_path_),
                              win32_error_message(GetLastError()));
         return;
       }
       if (written == 0) {
-        error_ = awj::compat::format("写入报告文件失败: {}",
+        error_ = awj::message_format("写入报告文件失败: {}",
+        "Failed to write report {}.",
                              display_path_for_user(report_path_));
         return;
       }
@@ -2699,13 +2738,15 @@ class SummaryCsvWriter {
         if (errno == EINTR) {
           continue;
         }
-        error_ = awj::compat::format("写入报告文件失败: {}；系统错误：{}。",
+        error_ = awj::message_format("写入报告文件失败: {}；系统错误：{}。",
+        "Cannot write report {}. {}",
                              display_path_for_user(report_path_),
                              posix_error_message(errno));
         return;
       }
       if (written == 0) {
-        error_ = awj::compat::format("写入报告文件失败: {}",
+        error_ = awj::message_format("写入报告文件失败: {}",
+        "Failed to write report {}.",
                              display_path_for_user(report_path_));
         return;
       }
@@ -2727,11 +2768,11 @@ awj::compat::expected<void, std::string> write_csv(
   const auto report_path = *directory / L"summery.csv";
   core_detail::LogFileLock report_lock;
   if (!report_lock.open(*directory / L".summery.csv.lock"))
-    return awj::compat::unexpected{"无法安全创建 CSV 日志锁，报告未写入。"};
+    return awj::compat::unexpected{awj::message("无法安全创建 CSV 日志锁，报告未写入。", "Cannot create CSV lock safely. Report skipped.")};
   core_detail::ScopedLogFileLock locked{report_lock};
-  if (!locked) return awj::compat::unexpected{"无法锁定 CSV 日志，报告未写入。"};
+  if (!locked) return awj::compat::unexpected{awj::message("无法锁定 CSV 日志，报告未写入。", "Cannot lock CSV. Report skipped.")};
   if (!core_detail::safe_unlinked_path(report_path, false))
-    return awj::compat::unexpected{"CSV 日志路径不安全，已保留原路径。"};
+    return awj::compat::unexpected{awj::message("CSV 日志路径不安全，已保留原路径。", "Unsafe CSV path. Existing file retained.")};
 
   fs::path temp_path;
   auto created = create_summary_csv_temp_file(*directory, temp_path);
@@ -2741,7 +2782,6 @@ awj::compat::expected<void, std::string> write_csv(
   SummaryTempFile temp_file{temp_path};
   SummaryCsvWriter csv{std::move(*created), report_path};
 
-  csv << "\xEF\xBB\xBF";
   constexpr std::string_view legacy_header =
          "index,input,output,format,encoder_id,input_sha256,output_sha256,original_bytes,output_"
          "bytes,ratio,quality,speed,"
@@ -2801,8 +2841,7 @@ awj::compat::expected<void, std::string> write_csv(
     std::string prefix(header.size() + 3, '\0');
     existing.read(prefix.data(), static_cast<std::streamsize>(prefix.size()));
     prefix.resize(static_cast<std::size_t>(existing.gcount()));
-    if (!prefix.starts_with("\xEF\xBB\xBF")) return false;
-    const auto schema = std::string_view{prefix}.substr(3);
+    const auto schema = std::string_view{prefix}.substr(prefix.starts_with("\xEF\xBB\xBF") ? 3 : 0);
     // 同样识别新增 resize 前的精确表头，让升级可替换自己的旧报告，而不接受任意 CSV。
     if (!schema.starts_with(header) && !schema.starts_with(legacy_header)) return false;
     existing.clear();
@@ -2810,10 +2849,10 @@ awj::compat::expected<void, std::string> write_csv(
     return existing.get() == '\n';
   };
   if (!recognizable_report())
-    return awj::compat::unexpected{"CSV 日志内容无法识别，已保留原文件。"};
+    return awj::compat::unexpected{awj::message("CSV 日志内容无法识别，已保留原文件。", "Unrecognized CSV content. Existing file retained.")};
   std::error_code report_ec;
   const bool replace_existing_report = fs::exists(report_path, report_ec);
-  if (report_ec) return awj::compat::unexpected{"无法检查 CSV 日志，报告未写入。"};
+  if (report_ec) return awj::compat::unexpected{awj::message("无法检查 CSV 日志，报告未写入。", "Cannot check CSV. Report skipped.")};
 
   for (const auto& result : results) {
     const double ratio = result.original_bytes == 0
@@ -3003,27 +3042,30 @@ awj::compat::expected<void, std::string> write_csv(
     return awj::compat::unexpected{closed.error()};
   }
   if (!recognizable_report() || !core_detail::safe_unlinked_path(*directory, true))
-    return awj::compat::unexpected{"CSV 日志路径或内容已变化，已保留原文件。"};
+    return awj::compat::unexpected{awj::message("CSV 日志路径或内容已变化，已保留原文件。", "CSV path or content changed. Existing file retained.")};
   if (auto attributes = core_detail::clear_transient_file_attributes(
-          temp_path, "报告临时文件");
+          temp_path, awj::message("报告临时文件", "Temporary report"));
       !attributes) {
     return awj::compat::unexpected{attributes.error()};
   }
   if (!replace_existing_report) {
     if (const auto published = core_detail::publish_file_noreplace(temp_path, report_path); published)
-      return awj::compat::unexpected{awj::compat::format("发布报告文件失败: {}；系统错误：{}。",
+      return awj::compat::unexpected{awj::message_format("发布报告文件失败: {}；系统错误：{}。",
+        "Cannot publish report {}. {}",
           display_path_for_user(report_path), published.message())};
   } else {
     // Only an already-recognized report uses atomic replacement.
 #ifdef _WIN32
     if (!MoveFileExW(temp_path.c_str(), report_path.c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-      return awj::compat::unexpected{awj::compat::format("替换报告文件失败: {}；系统错误：{}。",
+      return awj::compat::unexpected{awj::message_format("替换报告文件失败: {}；系统错误：{}。",
+        "Cannot replace report {}. {}",
           display_path_for_user(report_path), win32_error_message(GetLastError()))};
     }
 #else
     if (::rename(temp_path.c_str(), report_path.c_str()) != 0) {
-      return awj::compat::unexpected{awj::compat::format("替换报告文件失败: {}；系统错误：{}。",
+      return awj::compat::unexpected{awj::message_format("替换报告文件失败: {}；系统错误：{}。",
+        "Cannot replace report {}. {}",
           display_path_for_user(report_path), posix_error_message(errno))};
     }
 #endif
@@ -3041,11 +3083,11 @@ awj::compat::expected<void, std::string> write_csv(
   temp_file.release();
   return {};
 } catch (const std::bad_alloc&) {
-  return awj::compat::unexpected{"summery.csv 内容内存不足，报告未写入。"};
+  return awj::compat::unexpected{awj::message("summery.csv 内容内存不足，报告未写入。", "Insufficient memory for CSV report.")};
 } catch (const std::length_error&) {
-  return awj::compat::unexpected{"summery.csv 内容超过运行时限制，报告未写入。"};
+  return awj::compat::unexpected{awj::message("summery.csv 内容超过运行时限制，报告未写入。", "CSV exceeds the runtime limit.")};
 } catch (const std::filesystem::filesystem_error&) {
-  return awj::compat::unexpected{"summery.csv 文件系统访问失败，报告未写入。"};
+  return awj::compat::unexpected{awj::message("summery.csv 文件系统访问失败，报告未写入。", "Filesystem error writing CSV.")};
 }
 
 }  // namespace awj

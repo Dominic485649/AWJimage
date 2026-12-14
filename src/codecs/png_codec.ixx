@@ -383,7 +383,7 @@ awj::compat::expected<void, std::string> scan_png_chunks(std::uint64_t input_siz
     }
     if (probe_budget && (probe_budget < probe_fixed_workspace_bytes ||
         retained > probe_budget - probe_fixed_workspace_bytes))
-      return awj::compat::unexpected{"尺寸探测工作集 PNG metadata 超过预检预约，未分配压缩块。"};
+      return awj::compat::unexpected{"[PROBE_MEMORY] 尺寸探测工作集 PNG metadata 超过预检预约，未分配压缩块。"};
     prefix.resize(retained);
     auto crc = crc32_z(0, reinterpret_cast<const Bytef*>(tag.data()), tag.size());
     for (std::uint64_t consumed = 0; consumed < size;) {
@@ -922,7 +922,7 @@ awj::compat::expected<ImageDynamicRangeHint, std::string> inspect_icc_dynamic_ra
   auto profile_limit = metadata_limit;
   if (probe_budget) {
     if (probe_budget < probe_fixed_workspace_bytes || payload.size() > probe_budget - probe_fixed_workspace_bytes)
-      return awj::compat::unexpected{"尺寸探测工作集 PNG ICC 压缩块超过预检预约。"};
+      return awj::compat::unexpected{"[PROBE_MEMORY] 尺寸探测工作集 PNG ICC 压缩块超过预检预约。"};
     // 同时容纳压缩块、vector 增长时的旧/新存储及 LCMS 的 profile 副本。
     profile_limit = std::min(profile_limit, (probe_budget - probe_fixed_workspace_bytes - payload.size()) / 3);
   }
@@ -942,7 +942,7 @@ awj::compat::expected<ImageDynamicRangeHint, std::string> inspect_icc_dynamic_ra
     if (!encoding_defaults::byte_sum_fits(profile.size(), count, metadata_limit))
       return awj::compat::unexpected{"PNG ICC profile 超过 当前运行时或格式上限。"};
     if (!encoding_defaults::byte_sum_fits(profile.size(), count, profile_limit))
-      return awj::compat::unexpected{"尺寸探测工作集 PNG ICC 解压缓冲超过预检预约，未扩展 profile。"};
+      return awj::compat::unexpected{"[PROBE_MEMORY] 尺寸探测工作集 PNG ICC 解压缓冲超过预检预约，未扩展 profile。"};
     if (probe_budget && profile.size() + count > profile.capacity()) {
       const auto next_capacity = std::min<std::uint64_t>(profile_limit,
           std::max<std::uint64_t>(profile.size() + count, static_cast<std::uint64_t>(profile.capacity()) * 2));

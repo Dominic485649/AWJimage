@@ -29,6 +29,8 @@ function Invoke-PolicyCase {
     $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
     $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
     $info.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+    $info.ArgumentList.Add('--lang')
+    $info.ArgumentList.Add('zh')
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $info
@@ -70,7 +72,7 @@ function Assert-Png([string]$Path, [uint32]$Width, [uint32]$Height) {
 }
 
 try {
-    $common = @('-f','png','-q','100','-t','1','--image-size-limit','none','--no-delete-source','--no-log')
+    $common = @('-f','png','-q','100','-t','1','--resize','none','--no-delete-source','--no-log')
     # 2x2 scRGB RGBA16F，0 和 1 的 half-float 表示；仅 32 字节。
     [byte[]]$frame = @(0,60,0,0,0,0,0,60, 0,0,0,60,0,0,0,60,
                       0,0,0,0,0,60,0,60, 0,60,0,60,0,60,0,60)
@@ -81,8 +83,8 @@ try {
     $null = Invoke-PolicyCase 'probe-unlocked' $Cli $unlockedProbe -Success $true -Diagnostic '^\s*\d+\s+\d+\s*$'
 
     $finiteOutput = Join-Path $run 'wgc-finite'
-    $finiteWgc = @('--stdin-wgc-rgba16f','2x2','-o',$finiteOutput) + $common +
-        @('--memory-limit','64MiB','--studio-input-limit-bytes','31')
+    $finiteWgc = @('--in-range','hdr','--stdin-scrgb','2x2','-o',$finiteOutput) + $common +
+        @('--memory','64MiB','--studio-input-limit-bytes','31')
     $null = Invoke-PolicyCase 'wgc-finite' $WgcCli $finiteWgc -InputBytes $frame -Success $false -Diagnostic '帧超过输入或配置内存上限'
     if (Test-Path -LiteralPath $finiteOutput) { throw '有限 WGC 拒绝后仍生成输出。' }
 
@@ -90,27 +92,27 @@ try {
         $output = Join-Path $run "wgc-unlocked-$order"
         $flags = if ($order -eq 0) { @('--unlock-memory-limit','--no-unlock-max-input-file-bytes') }
                  else { @('--no-unlock-max-input-file-bytes','--unlock-memory-limit') }
-        $arguments = @('--stdin-wgc-rgba16f','2x2','-o',$output) + $common +
-            @('--memory-limit','1B','--studio-input-limit-bytes','31') + $flags
+        $arguments = @('--in-range','hdr','--stdin-scrgb','2x2','-o',$output) + $common +
+            @('--memory','1B','--studio-input-limit-bytes','31') + $flags
         $null = Invoke-PolicyCase "wgc-unlocked-$order" $WgcCli $arguments -InputBytes $frame -Success $true
-        Assert-Png (Join-Path $output 'stdin-wgc-rgba16f.png') 2 2
+        Assert-Png (Join-Path $output 'stdin.png') 2 2
     }
     $badOutput = Join-Path $run 'wgc-invalid'
-    $unlockedWgc = @('--stdin-wgc-rgba16f','2x2','-o',$badOutput) + $common + @('--memory-limit','1B','--unlock-memory-limit')
+    $unlockedWgc = @('--in-range','hdr','--stdin-scrgb','2x2','-o',$badOutput) + $common + @('--memory','1B','--unlock-memory-limit')
     $null = Invoke-PolicyCase 'wgc-short' $WgcCli $unlockedWgc -InputBytes $frame[0..15] -Success $false -Diagnostic '数据短于声明'
     $null = Invoke-PolicyCase 'wgc-trailing' $WgcCli $unlockedWgc -InputBytes ([byte[]]($frame + 0)) -Success $false -Diagnostic '数据长于声明'
-    $overflow = @('--stdin-wgc-rgba16f','4294967295x4294967295','-o',$badOutput) + $common + @('--unlock-memory-limit')
+    $overflow = @('--in-range','hdr','--stdin-scrgb','4294967295x4294967295','-o',$badOutput) + $common + @('--unlock-memory-limit')
     $null = Invoke-PolicyCase 'wgc-representation' $WgcCli $overflow -Success $false -Diagnostic '帧超过输入或配置内存上限'
     if (Test-Path -LiteralPath $badOutput) { throw '非法 WGC 帧生成了输出。' }
 
     $normalOutput = Join-Path $run 'normal-unlocked'
     $normal = @('-i',$InputImage,'-o',$normalOutput) + $common +
-        @('--memory-limit','1B','--studio-input-limit-bytes','1','--unlock-memory-limit','--no-unlock-max-input-file-bytes')
+        @('--memory','1B','--studio-input-limit-bytes','1','--unlock-memory-limit','--no-unlock-max-input-file-bytes')
     $null = Invoke-PolicyCase 'normal-unlocked' $Cli $normal -Success $true
     Assert-Png (Join-Path $normalOutput 'pixel.png') 1 1
     $legacyOutput = Join-Path $run 'legacy-too-small.png'
-    $legacy = @('-i',$InputImage,'-o',$legacyOutput) + $common + @('--memory-limit','1B','--unlock-max-input-file-bytes')
-    $null = Invoke-PolicyCase 'legacy-retains-working-budget' $Cli $legacy -Success $false -Diagnostic 'memory-limit 不能低于 64MiB'
+    $legacy = @('-i',$InputImage,'-o',$legacyOutput) + $common + @('--memory','1B','--unlock-max-input-file-bytes')
+    $null = Invoke-PolicyCase 'legacy-retains-working-budget' $Cli $legacy -Success $false -Diagnostic '--memory 不能低于 64MiB'
     if (Test-Path -LiteralPath $legacyOutput) { throw '仅输入解除错误地放开了工作集预算。' }
 
     [ordered]@{kind='memory-cli-boundary-validation';status='passed';cases=$records;

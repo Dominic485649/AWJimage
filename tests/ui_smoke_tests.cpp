@@ -1248,8 +1248,8 @@ int verify_chroma_popup(const slint::ComponentHandle<AwjStudio>& app,
     return menu ? app->get_menu_chroma_index() : app->get_chroma_index();
   };
   const auto set_representation = [&](int index) {
-    if (menu) app->set_menu_avif_color_representation_index(index);
-    else app->set_avif_color_representation_index(index);
+    if (menu) app->set_menu_color_representation_index(index);
+    else app->set_color_representation_index(index);
   };
   slint::cbindgen_private::slint_testing_use_native_popup(&app->window().window_handle(), false);
   for (const int representation : {0, 1, 2}) {
@@ -1358,6 +1358,12 @@ int verify_parameter_matrix(const slint::ComponentHandle<AwjStudio>& app) {
             return 0;
           };
           if (check("质量", "Quality", Role::TextInput, true) ||
+              check("1–100，越大质量越高。100 为无损", "1–100, higher is better. 100 is lossless",
+                    Role::Text, format != 2 && format != 3) ||
+              check("1–100，越大质量越高。RGB(A) 在 100 时无损", "1–100, higher is better. RGB(A) is lossless at 100",
+                    Role::Text, format == 2) ||
+              check("1–100，越大质量越高。JPG 始终有损", "1–100, higher is better. JPG is always lossy",
+                    Role::Text, format == 3) ||
               check("AVIF 编码器", "AVIF encoder", Role::Combobox, false) ||
               check("动画 tune", "Animation tune", Role::Combobox, false) ||
               check("关键帧间隔", "Keyframe interval", Role::Text, false) ||
@@ -1366,10 +1372,11 @@ int verify_parameter_matrix(const slint::ComponentHandle<AwjStudio>& app) {
               check("线程", "Threads", Role::TextInput, true) ||
               check("内存限制", "Memory limit", Role::TextInput, true) ||
               check("右键菜单选项", "Context menu options", Role::Text, page == 1) ||
-              check("位深", "Bit depth", Role::TextInput, format == 0 || format == 2 || format == 4) ||
+              check("位深", "Bit depth", Role::Combobox, format == 0 || format == 2 || format == 4) ||
               check("色度采样", "Chroma subsampling", Role::Combobox, format == 0 || format == 3) ||
               check("JPG 渐进级别", "JPG progressive level", Role::Combobox, format == 3) ||
-              check("启用 XYB", "Enable XYB", Role::Checkbox, format == 3)) return 1;
+              check("颜色表示", "Color representation", Role::Combobox, format == 0 || format == 2 || format == 3) ||
+              check("HDR增益图", "HDR Gainmap", Role::Combobox, format == 0 || format == 2 || format == 3)) return 1;
           if ((format == 0 || format == 3) && verify_chroma_popup(app, format, page == 1, language == 1)) return 1;
           if (theme == 1 && format == 0) {
             for (const float width : {1220.0f, 1800.0f}) {
@@ -1382,7 +1389,7 @@ int verify_parameter_matrix(const slint::ComponentHandle<AwjStudio>& app) {
               const auto thread_control = find_one(app, language ? "Threads" : "线程", Role::TextInput);
               const auto advanced = find_one(app, language ? "Advanced format options" : "格式高级选项", Role::Text);
               const auto depth_label = find_one(app, language ? "Bit depth" : "位深", Role::Text);
-              const auto depth_control = find_one(app, language ? "Bit depth" : "位深", Role::TextInput);
+              const auto depth_control = find_one(app, language ? "Bit depth" : "位深", Role::Combobox);
               if (!common || !format_label || !format_control || !resource || !thread_label ||
                   !thread_control || !advanced || !depth_label || !depth_control)
                 return fail("section alignment controls missing");
@@ -3190,9 +3197,65 @@ int verify_queue_menu_animation(const slint::ComponentHandle<AwjStudio>& app,
   return 0;
 }
 
+// Reproducible public screenshots. Keep personal paths, failure fixtures and user data out of the docs.
+int render_documentation_pages(const std::filesystem::path& directory) {
+  if (!std::filesystem::create_directory(directory)) return fail("snapshot directory must be fresh");
+  struct Photo { const char* name; const char* size; };
+  constexpr Photo photos[] = {
+      {"Lake_01.heic", "3.8 MiB"}, {"Lake_02.heic", "4.1 MiB"}, {"Bridge.jpg", "5.2 MiB"},
+      {"Sunset.jxr", "9.3 MiB"}, {"Campfire.png", "6.4 MiB"}, {"Moonlight.webp", "1.8 MiB"}};
+  for (const bool english : {false, true}) {
+    for (const bool dark : {false, true}) for (const int page : {1, 0}) {
+      auto app = AwjStudio::create();
+      if (!slint::select_bundled_translation(english ? "en" : "")) return fail("missing translation");
+      app->set_language_index(english ? 1 : 0);
+      app->set_theme_index(dark ? 2 : 1);
+      app->set_current_version(AWJ_UI_VERSION);
+      app->set_selected_page(page);
+      app->set_input_mode_index(1);
+      const char* folder = english ? "D:\\Photos\\Camping" : "D:\\照片\\湖边露营";
+      app->set_input_path(folder);
+      app->set_collision_index(1);
+      app->set_output_dir(english ? "D:\\Photos\\Share" : "D:\\照片\\分享");
+      app->set_template_text("{name}");
+      app->set_format_index(3);
+      app->set_quality_text("90");
+      app->set_color_representation_index(2);
+      app->set_queue_format_index(0);
+      std::vector<TaskRow> rows;
+      for (const auto& photo : photos) {
+        rows.push_back(TaskRow{
+            .order = slint::SharedString{std::to_string(rows.size() + 1)},
+            .filename = photo.name, .folder = folder, .size = photo.size, .output_size = "-",
+            .status = english ? "Pending" : "待处理",
+            .output = slint::SharedString{std::filesystem::path(photo.name).replace_extension(".avif").string()}});
+      }
+      app->set_queue_pending_count(static_cast<int>(rows.size()));
+      awj::ui::bind_queue_model(*app, std::make_shared<slint::VectorModel<TaskRow>>(std::move(rows)));
+      app->window().window_handle().set_const_scale_factor(1.0f);
+      const slint::PhysicalSize size{{1200u, page == 1 ? 792u : 1020u}};
+      app->window().set_size(size);
+      app->show();
+      (void)app->window().take_snapshot();
+      // The zero-delay startup timer begins the slide on the next frame.
+      slint::private_api::testing::mock_elapsed_time(16);
+      (void)app->window().take_snapshot();
+      slint::private_api::testing::mock_elapsed_time(350);
+      const auto pixels = app->window().take_snapshot();
+      const auto name = awj::compat::format("{}-{}-{}.ppm", english ? "en" : "zh",
+                                            page == 1 ? "queue" : "jpg", dark ? "dark" : "light");
+      if (!pixels || !write_snapshot_ppm(directory / name, *pixels)) return fail("snapshot failed");
+      app->hide();
+    }
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string_view{argv[1]} == "--docs-snapshots")
+    return render_documentation_pages(std::filesystem::path{argv[2]});
   if (argc >= 2 && std::string_view{argv[1]} == "--changelog-only") {
     if (argc != 2) return fail("日志定向回归不接受额外参数");
     slint::testing::init();
@@ -3551,6 +3614,13 @@ int main(int argc, char** argv) {
           for (int format = 0; format < (menu_operations ? 3 : scrolling || page == 1 || page == 2 || page == 4 || menu_only ? 1 : 5); ++format) {
             app->set_format_index(menu_operations ? 0 : format);
             app->set_menu_format_index(menu_operations ? 0 : format);
+            if (page == 0 && !menu_only) {
+              // The standalone Slint fixture has no Studio controller to populate the format defaults.
+              constexpr std::array quality{"70", "95", "85", "90", "100"};
+              constexpr std::array speed{"5", "4", "6", "", ""};
+              app->set_quality_text(quality[format]);
+              app->set_speed_text(speed[format]);
+            }
             app->set_menu_operation_active(menu_operations && format != 0);
             app->set_menu_elevation_required(menu_operations && format == 2);
             for (int stage = 0; stage < (scrolling ? 3 : 1); ++stage) {
