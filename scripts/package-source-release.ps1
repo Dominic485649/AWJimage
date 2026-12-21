@@ -31,7 +31,7 @@ try {
         }
     }
     foreach ($required in @('VERSION','LICENSE','THIRD_PARTY_NOTICES.txt','sdk/CMakeLists.txt','include/awj/awj.h',
-        'src/sdk/native_encode.cpp','examples/basic/basic.c','docs/sdk.md','cmake/codec-dependencies.json',
+        'src/sdk/native_encode.cpp','examples/basic/basic.cpp','docs/sdk.md','cmake/codec-dependencies.json',
         'scripts/package-release.ps1','scripts/package-sdk-release.cmake')) {
         if (-not $names.Contains($required)) { throw "对应源码缺少 $required" }
     }

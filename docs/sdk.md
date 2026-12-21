@@ -2,7 +2,9 @@
 
 AWJ 的 SDK 可以直接接收内存里的帧，把编码结果交回调用方。单张图片用 `awj_encode`，已有完整图片文件的字节可用 `awj_transcode_image`。需要连续传帧时，参见下文的 `awj-stream`。桌面应用的单帧 scRGB 管道另有[命令行示例](cli.md#单帧-scrgb-管道)。
 
-C99、C++11 和 C++17 调用方都使用 `awj/awj.h`。1.5.0 新增 `AWJ_CODEC_JPG`，数值仍为 4。旧名 `AWJ_CODEC_JPEGLI` 保留为别名，`AWJ_ABI_VERSION` 仍为 1。请使用与目标系统、架构、结构布局和调用约定相符的 SDK。
+自 1.5.3 之后的版本起，SDK 仅承诺兼容 C++20 调用方。使用 `awj/awj.h` 和 `AWJimage::SDK` 接入，动态库保持 C ABI v1。此要求适用于调用方，SDK 库本身仍使用 C++23 构建。
+
+1.5.0 新增 `AWJ_CODEC_JPG`，数值仍为 4。旧名 `AWJ_CODEC_JPEGLI` 保留为别名，`AWJ_ABI_VERSION` 仍为 1。请使用与目标系统、架构、结构布局和调用约定相符的 SDK。
 
 SDK 和桌面程序分包提供。许可证见 `LICENSE`，第三方许可见 `THIRD_PARTY_NOTICES.txt` 和 `licenses/`。
 
@@ -119,7 +121,7 @@ pwsh -NoProfile -File scripts/build-sdk.ps1 -BuildDirectory build/sdk-native-msv
 
 视觉质量分析固定使用 CPU，不需要 FXC/DXC/Vulkan shader 构建依赖；D3D11 帧导入独立于指标计算。
 
-Linux 版采用 Clang 23 和 libc++。发布包私有静态链接 C++ 运行库，仅导出公共 C 接口。调用方可以使用自己的 C 或 C++ 编译器和标准库。部署前请核对目标系统的 ELF 依赖和内核能力，尤其是下文的共享内存要求。
+Linux 版采用 Clang 23 和 libc++。发布包私有静态链接 C++ 运行库，仅导出公共 C 接口。调用方可以自行选择支持 C++20 的编译器和标准库。部署前请核对目标系统的 ELF 依赖和内核能力，尤其是下文的共享内存要求。
 
 只安装本 SDK 的组件，避免同时安装第三方依赖的内部包：
 
@@ -127,9 +129,9 @@ Linux 版采用 Clang 23 和 libc++。发布包私有静态链接 C++ 运行库�
 cmake --install build/sdk-native-msvc --prefix build/sdk-install --component AWJimageSDK
 ```
 
-安装后的 `AWJimage::SDK` 只公开 C 头和动态库/导入库，不要求消费项目的 C++23、私有 modules 或第三方静态 target。当前验证/交付为动态库；没有验证或交付独立静态 SDK，不能把 DLL 的 `.lib` 导入库误称为静态库。
+安装后的 `AWJimage::SDK` 公开 C 头和动态库或导入库，并向 CMake 调用方声明 `cxx_std_20`。库内部的 C++23、私有模块和第三方静态库依赖均留在 SDK 构建端。当前验证/交付为动态库；没有验证或交付独立静态 SDK，不能把 DLL 的 `.lib` 导入库误称为静态库。
 
-独立消费者见 `examples/basic/`：C99、C++11 和 C++17 均使用同一 C ABI；C++17 示例实际调用全部五种内存编码器。
+独立 C++20 示例位于 `examples/basic/`，实际调用全部五种内存编码器。
 
 ```bash
 cmake -S examples/basic -B build/sdk-consumers -DCMAKE_PREFIX_PATH=<SDK安装目录>
@@ -193,7 +195,7 @@ HMOS 包内的 `VALIDATION.txt` 说明交叉构建的验证范围。链接测试
 - 缺失元数据、未知格式/硬件后端、越界、预算不足均明确返回状态，不隐式落盘或下载到未知路径。
 - `lossless=1` 是编码器模式，不保证色彩/采样转换无损；JPEGli 不提供像素无损，明确拒绝，不以 q100 冒充无损。
 
-最小 C 用例见 `examples/basic/basic.c`，包含创建 context、借用像素、内存 PNG 编码和按分配方释放。用 `awj_frame_row` 可以核对导入地址身份；不能以执行耗时推断零复制。
+C++20 用例见 `examples/basic/basic.cpp`，包含创建 context、借用像素、内存 PNG 编码和按分配方释放。用 `awj_frame_row` 可以核对导入地址身份；不能以执行耗时推断零复制。
 
 ## 自动 SDR/HDR 编码
 

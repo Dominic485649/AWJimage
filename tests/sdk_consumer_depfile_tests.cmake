@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.0)
-# Real installed C99/C++11/C++17 cross-link regression, not a new SDK build,
+# Real installed C++20 cross-link regression, not a new SDK build,
 # package, provenance proof or target execution. Never run the linked programs.
 if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "Run this regression in the project's native WSL/Linux workspace")
@@ -115,8 +115,8 @@ if(NOT linked EQUAL 0)
     message(FATAL_ERROR "Real installed consumer cross-link failed; see ${build}/build.log")
 endif()
 awj_sdk_read_file("${build}/consumer-paths.json" 65536 paths)
-set(names installed_c_consumer installed_cxx_consumer installed_cxx17_consumer)
-set(standards c99 c++11 c++17)
+set(names installed_cxx20_consumer)
+set(standards c++20)
 set(records "{}")
 foreach(name standard IN ZIP_LISTS names standards)
     awj_sdk_json_get(path "${paths}" STRING "${name}" path)
@@ -141,12 +141,8 @@ foreach(name standard IN ZIP_LISTS names standards)
         message(FATAL_ERROR "Production explicit consumer audit attachment paths changed")
     endif()
     awj_sdk_hmos_link_dependencies("${link_inputs_text}" "${path}" "${build}" inputs)
-    set(cxx TRUE)
-    if(standard STREQUAL "c99")
-        set(cxx FALSE)
-    endif()
     awj_sdk_hmos_check_link_inputs("${inputs}" "${expected_library}" "${TARGET_NATIVE_SDK_DIRECTORY}"
-        "${TARGET_RESOURCE_DIRECTORY}" "${cxx}" sdk-consumer "${build}" "${INSTALL_DIRECTORY}")
+        "${TARGET_RESOURCE_DIRECTORY}" TRUE sdk-consumer "${build}" "${INSTALL_DIRECTORY}")
     set(record "{\"standard\":\"${standard}\",\"sdk_library_sha256\":\"${imported_hash}\",\"execution\":\"not-run\"}")
     foreach(field IN ITEMS path link_map link_inputs)
         file(SHA256 "${${field}}" hash)
@@ -157,8 +153,8 @@ endforeach()
 awj_sdk_read_file("${build}/build.log" 16777216 commands)
 string(REGEX MATCHALL "--dependency-file=[^ \r\n]+" depfile_options "${commands}")
 list(LENGTH depfile_options depfile_count)
-if(NOT depfile_count EQUAL 3)
-    message(FATAL_ERROR "Expected exactly three explicit LLD depfiles, not extra CMake depfile options")
+if(NOT depfile_count EQUAL 1)
+    message(FATAL_ERROR "Expected exactly one explicit LLD depfile")
 endif()
 file(SHA256 "${expected_library}" library_after)
 if(NOT library_after STREQUAL library_before)
@@ -170,9 +166,7 @@ foreach(input IN ITEMS "${CMAKE_CURRENT_LIST_FILE}" "${PACKAGER_SCRIPT}" "${CMAK
         "${toolchain}" "${repo}/VERSION" "${repo}/cmake/sdk-release-profiles.cmake" "${repo}/cmake/sdk-hmos-cross-build.cmake"
         "${expected_library}" "${INSTALL_DIRECTORY}/include/awj/awj.h"
         "${INSTALL_DIRECTORY}/share/AWJimage/examples/basic/CMakeLists.txt"
-        "${INSTALL_DIRECTORY}/share/AWJimage/examples/basic/basic.c"
         "${INSTALL_DIRECTORY}/share/AWJimage/examples/basic/basic.cpp"
-        "${INSTALL_DIRECTORY}/share/AWJimage/examples/basic/basic_cpp17.cpp"
         "${TARGET_NATIVE_SDK_DIRECTORY}/oh-uni-package.json"
         "${TARGET_NATIVE_SDK_DIRECTORY}/llvm/include/libcxx-ohos/include/c++/v1/__config_site"
         "${TARGET_NATIVE_SDK_DIRECTORY}/llvm/lib/aarch64-linux-ohos/libc++_static.a"
@@ -183,4 +177,4 @@ foreach(input IN ITEMS "${CMAKE_CURRENT_LIST_FILE}" "${PACKAGER_SCRIPT}" "${CMAK
     string(JSON result SET "${result}" inputs_sha256 "${input}" "\"${hash}\"")
 endforeach()
 file(WRITE "${TEST_ROOT}/verification-inputs.json" "${result}\n")
-message(STATUS "Three real installed consumers cross-linked with preserved explicit depfiles and SDK/Native binding; no target execution or new SDK proof")
+message(STATUS "Installed C++20 consumer cross-linked with preserved explicit depfile and SDK/Native binding. No target execution or new SDK proof.")

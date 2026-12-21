@@ -100,7 +100,7 @@ if(AWJ_SDK_LINK_MAP AND NOT MSVC)
     target_link_options(awj_sdk PRIVATE "LINKER:-Map,${AWJ_SDK_LINK_MAP}")
 endif()
 target_include_directories(awj_sdk PRIVATE "${AWJ_SDK_SOURCE_ROOT}/src/sdk")
-target_compile_features(awj_sdk PRIVATE cxx_std_23)
+target_compile_features(awj_sdk PRIVATE cxx_std_23 INTERFACE cxx_std_20)
 target_compile_definitions(awj_sdk PRIVATE AWJ_SDK_BUILD AWJ_SDK_VERSION="${AWJ_SDK_VERSION}"
     AWJ_SDK_NATIVE_CODECS=$<BOOL:${AWJ_SDK_NATIVE_CODECS}>
     AWJ_SDK_D3D11=$<BOOL:${AWJ_SDK_D3D11}>
@@ -187,7 +187,7 @@ option(AWJ_SDK_TOOLS "构建只通过 C API 使用 SDK 的内存流工具" ${AWJ
 if(AWJ_SDK_TOOLS)
     add_executable(awj-stream "${AWJ_SDK_SOURCE_ROOT}/examples/streaming/awj-stream.cpp")
     target_link_libraries(awj-stream PRIVATE awj_sdk)
-    target_compile_features(awj-stream PRIVATE cxx_std_23)
+    set_target_properties(awj-stream PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         set_target_properties(awj-stream PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
         target_link_options(awj-stream PRIVATE
@@ -204,9 +204,9 @@ if(BUILD_TESTING)
     target_compile_features(awj_sdk_tests PRIVATE cxx_std_23)
     add_test(NAME sdk_core COMMAND awj_sdk_tests)
     set_tests_properties(sdk_core PROPERTIES TIMEOUT 45)
-    add_executable(awj_sdk_c_consumer "${AWJ_SDK_SOURCE_ROOT}/tests/sdk_c_consumer.c")
+    add_executable(awj_sdk_c_consumer "${AWJ_SDK_SOURCE_ROOT}/tests/sdk_c_consumer.cpp")
     target_link_libraries(awj_sdk_c_consumer PRIVATE awj_sdk)
-    set_target_properties(awj_sdk_c_consumer PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    set_target_properties(awj_sdk_c_consumer PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     target_compile_definitions(awj_sdk_c_consumer PRIVATE AWJ_EXPECTED_VERSION="${AWJ_SDK_VERSION}")
     add_test(NAME sdk_c_abi COMMAND awj_sdk_c_consumer)
     set(AWJ_SDK_CHECK_TARGETS awj_sdk awj_sdk_tests awj_sdk_c_consumer)
@@ -279,7 +279,7 @@ if(BUILD_TESTING)
         if(AWJ_SDK_FFMPEG_TEST_CLI)
             find_program(AWJ_SDK_BASH NAMES bash REQUIRED)
             add_executable(awj_sdk_stream_validation "${AWJ_SDK_SOURCE_ROOT}/tests/sdk_stream_validation.cpp")
-            target_compile_features(awj_sdk_stream_validation PRIVATE cxx_std_17)
+            target_compile_features(awj_sdk_stream_validation PRIVATE cxx_std_20)
             file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sdk-stream-work")
             add_test(NAME sdk_stream_cli COMMAND "${AWJ_SDK_BASH}"
                 "${AWJ_SDK_SOURCE_ROOT}/tests/sdk_stream_posix_tests.sh"

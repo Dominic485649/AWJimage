@@ -46,7 +46,7 @@ Windows 应用与 SDK 均使用真正的 MSVC `cl.exe`，不以 clang-cl 或 MSV
 ### SDK 与对应源码（1.3.0 起）
 
 - 1.3.1 起使用严格独立 profile：Windows SDK 为 `windows-x64-msvc`，Linux 为 `linux-x64-clang23`，HMOS 为 `hmos-arm64-api26-clang23`。各平台在原生 host 运行 `scripts/package-sdk-release.cmake`，显式提供 `TARGET_PROFILE`，并传入 `WORK_ROOT`、`INSTALL_DIRECTORY`、全新的 `OUTPUT_DIRECTORY` 和实际 `BUILD_EVIDENCE`；Windows/Linux 另传真实 CTest `TEST_REPORT`，1.3.5 起的 HMOS 按下述跨构建契约传递实际构建与链接输入。Windows 的 `MSVC_DIRECTORY` 指定可信 cl.exe/link.exe 目录；`LLVM_DIRECTORY` 在 Windows 只提供 LLVM23 二进制检查工具，在 Linux/HMOS 同时提供 Clang23 编译器。当前入口不再接收旧 Clang21 profile 或逐版本 HMOS 预览；复现历史发行请使用对应版本 tag。
-- 构建记录必须绑定同一干净 tag 的提交、源码指纹、真实编译器与有效配置、完整 native codecs、实际库及对应报告摘要。Windows/Linux 在归档回解位置核对 C 导出，真实构建并运行 C99/C++11/C++17 消费者和迁移后的 `awj-stream`，真实 JUnit 的失败/跳过/缺项均拒绝；HMOS 按明确的跨构建验收层核对链接，不以桌面运行记录替代。
+- 构建记录必须绑定同一干净 tag 的提交、源码指纹、真实编译器与有效配置、完整 native codecs、实际库及对应报告摘要。Windows/Linux 在归档回解位置核对 C 导出，构建并运行安装后的 C++20 示例和迁移后的 `awj-stream`，JUnit 出现失败、跳过或缺项时拒绝发布。HMOS 按明确的跨构建验收层核对链接，不以桌面运行记录替代。
 - `scripts/package-source-release.ps1 -OutputDirectory <本项目build下的新目录>` 从正式提交生成对应源码归档，并校验版本及 SDK、构建脚本和许可成员。
 - 将 SDK 与源码的 `asset-evidence.json` 一起传入正式应用打包器的 `-AdditionalAssetEvidencePaths`。1.3.0 固定双平台 SDK 与源码三个角色；1.3.1 起固定 Windows/Linux/HMOS 三份 SDK 与源码四个角色，未知、重复、缺失及大小写变体均拒绝。统一生成七项资产、SHA256SUMS 与 acceptance.json，应用更新包的成员白名单不变。
 
@@ -56,9 +56,9 @@ Windows 应用与 SDK 均使用真正的 MSVC `cl.exe`，不以 clang-cl 或 MSV
 
 HMOS 使用 `hmos-arm64-api26-clang23` 交叉构建，状态为 `cross-build`。Windows 和 Linux 保留 `target-verified`，需要实际执行验证。
 
-- 保留干净精确 tag、真实 Clang23/Native26、有效 Release/IPO 配置、原静态运行库、完整五编码器、七个实际目标可执行程序和三个归档回解消费者的交叉链接、精确 C 导出、完整许可、成员白名单及归档往返摘要。
+- 保留干净精确 tag、真实 Clang23/Native26、有效 Release/IPO 配置、原静态运行库、完整五编码器、七个实际目标可执行程序和一个归档回解 C++20 示例的交叉链接、精确 C 导出、完整许可、成员白名单及归档往返摘要。
 - 新 HMOS 角色保持 `sdk:hmos-arm64-api26`，回执使用 `mode=formal`、`status=cross-linked`、`validation_tier=cross-build`；目标执行和 loader 均明确为 `not-run`。`passed` 的构建/链接/归档检查不表示设备运行通过。
-- 真实构建入口产生 `hmos-build.json`，归档回解的三个消费者链接产生 `hmos-cross-link-consumers.json`。SDK-BUILD 与外部回执绑定两份普通附件、同一源码/库及其摘要；最终归档再次回解验证，不重写旧报告迁就输出。
+- 真实构建入口产生 `hmos-build.json`，链接归档回解的 C++20 示例后产生 `hmos-cross-link-consumers.json`。SDK-BUILD 与外部回执绑定两份普通附件、同一源码/库及其摘要；最终归档再次回解验证，不重写旧报告迁就输出。
 - 包内 `VALIDATION.txt` 中英说明验收范围。该路径不要求或接收伪装成目标运行通过的 JUnit、runner 或 loader 报告；不得用 host 结果冒充 HMOS。源、目标配置、Native/resource 输入和编译/链接过程仍须真实、可追溯。
 - 资产文件名、三个 SDK 与对应源码四角色、公开七项资产，以及签名、有效期、sequence、防回放和上传后非下载核验规则保持不变。
 

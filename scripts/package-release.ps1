@@ -216,18 +216,13 @@ function Assert-AwjHmosCrossBuildAttachments($Proof, [string]$ReceiptPath) {
     if ($consumers.build_evidence_sha256 -cne $Proof.build_evidence_sha256 -or
         $Proof.build_evidence_sha256 -cne $attachments[0].sha256) { throw 'HMOS 消费者附件没有绑定实际构建附件。' }
     Assert-AwjHmosVerification $consumers @('installed_consumers_linked','sdk_library_binding')
-    if ($consumers.consumers -isnot [Collections.IDictionary] -or $consumers.consumers.psbase.Count -ne 3) {
-        throw 'HMOS 消费者附件必须恰好绑定三个安装消费者。'
+    if ($consumers.consumers -isnot [Collections.IDictionary] -or $consumers.consumers.psbase.Count -ne 1) {
+        throw 'HMOS 消费者附件必须恰好绑定一个 C++20 安装消费者。'
     }
-    foreach ($spec in @(
-        @{name='installed_c_consumer';standard='c99'},
-        @{name='installed_cxx_consumer';standard='c++11'},
-        @{name='installed_cxx17_consumer';standard='c++17'})) {
-        $consumer = $consumers.consumers[$spec.name]
-        Assert-AwjJsonFields $consumer @('standard','sha256','sdk_library_sha256')
-        if ($consumer.standard -cne $spec.standard -or $consumer.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
-            $consumer.sdk_library_sha256 -cne $Proof.library_sha256) { throw 'HMOS 安装消费者语言或实际 SDK 库绑定无效。' }
-    }
+    $consumer = $consumers.consumers['installed_cxx20_consumer']
+    Assert-AwjJsonFields $consumer @('standard','sha256','sdk_library_sha256')
+    if ($consumer.standard -cne 'c++20' -or $consumer.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        $consumer.sdk_library_sha256 -cne $Proof.library_sha256) { throw 'HMOS 安装消费者语言或实际 SDK 库绑定无效。' }
     return $attachments
 }
 

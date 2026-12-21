@@ -108,9 +108,8 @@ function New-CrossFixture([string]$FixtureVersion) {
         $build.test_programs[$name]=$program
     }
     $consumers.kind='hmos-cross-link-consumers'; $consumers.verification=@{installed_consumers_linked='passed';sdk_library_binding='passed';target_execution='not-run';target_loader='not-run'}
-    $consumers.consumers=@{}
-    foreach ($spec in @(@{name='installed_c_consumer';standard='c99'},@{name='installed_cxx_consumer';standard='c++11'},@{name='installed_cxx17_consumer';standard='c++17'})) {
-        $consumers.consumers[$spec.name]=@{standard=$spec.standard;sha256=('5' * 64);sdk_library_sha256=$receipt.library_sha256}
+    $consumers.consumers=@{
+        installed_cxx20_consumer=@{standard='c++20';sha256=('5' * 64);sdk_library_sha256=$receipt.library_sha256}
     }
     $state=@{paths=$paths;other=$other;receipt=$receipt;build=$build;consumers=$consumers
         buildPath=(Join-Path (Split-Path $paths[2] -Parent) 'hmos-build.json');consumerPath=(Join-Path (Split-Path $paths[2] -Parent) 'hmos-cross-link-consumers.json')}
@@ -176,17 +175,17 @@ Reject-Mutation { $state.receipt.verification['Count']=11 } 'json-count-cannot-h
 Reject-Mutation { $state.build.verification['Count']=7 } 'json-count-cannot-hide-build-verification-extra'
 Reject-Mutation { $state.consumers.verification['Count']=4 } 'json-count-cannot-hide-consumer-verification-extra'
 Reject-Mutation { $state.build.test_programs['Count']=7 } 'json-count-cannot-hide-extra-program'
-Reject-Mutation { $state.consumers.consumers['Count']=3 } 'json-count-cannot-hide-extra-consumer'
+Reject-Mutation { $state.consumers.consumers['Count']=1 } 'json-count-cannot-hide-extra-consumer'
 Reject-Mutation { $state.build.test_programs.Remove('awj_sdk_tests') } 'missing-target-program'
 Reject-Mutation { $state.build.test_programs.unknown=@{sha256=('a' * 64)} } 'unknown-target-program'
 Reject-Mutation { $state.build.test_programs.awj_sdk_tests.sdk_library_sha256='0' * 64 } 'target-program-wrong-sdk'
 Reject-Mutation { $state.build.test_programs.awj_sdk_tests.execution='passed' } 'target-program-runtime-claim'
 Reject-Mutation { $state.build.test_programs.awj_sdk_stdlib_tests.role='sdk-consumer' } 'target-program-role'
-Reject-Mutation { $state.consumers.consumers.Remove('installed_cxx17_consumer') } 'missing-cxx17-consumer'
+Reject-Mutation { $state.consumers.consumers.Remove('installed_cxx20_consumer') } 'missing-cxx20-consumer'
 Reject-Mutation { $state.consumers.consumers.extra=@{} } 'unknown-consumer'
-Reject-Mutation { $state.consumers.consumers.installed_c_consumer.standard='c++11' } 'wrong-consumer-standard'
-Reject-Mutation { $state.consumers.consumers.installed_cxx_consumer.sdk_library_sha256='0' * 64 } 'consumer-wrong-library'
-Reject-Mutation { $state.consumers.consumers.installed_cxx17_consumer.sha256=@('5' * 64) } 'consumer-hash-array'
+Reject-Mutation { $state.consumers.consumers.installed_cxx20_consumer.standard='c++11' } 'wrong-consumer-standard'
+Reject-Mutation { $state.consumers.consumers.installed_cxx20_consumer.sdk_library_sha256='0' * 64 } 'consumer-wrong-library'
+Reject-Mutation { $state.consumers.consumers.installed_cxx20_consumer.sha256=@('5' * 64) } 'consumer-hash-array'
 foreach ($stage in @('receipt','build','consumers')) {
     foreach ($field in @('test_report_sha256','sdk_test_report','consumer_report_path','target_execution_report','target_loader_report_sha256','target_runner','runner','sdk_test_log','consumer_log_path','loader_log','sdk_tests','installed_consumers','compiled_source_verified','passed','run_junit','exit_code','consumer_exit_code','execution_summary')) {
         foreach ($value in @($null,'')) {
