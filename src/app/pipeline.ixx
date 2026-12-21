@@ -19,7 +19,6 @@ module;
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <sys/sysinfo.h>
 #include <unistd.h>
 #endif
 
@@ -33,21 +32,17 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <exception>
-#include <expected>
 #include <filesystem>
 #include <fstream>
-#include <format>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <mutex>
 #include <new>
 #include <optional>
-#include <print>
 #include <ranges>
 #include <stdexcept>
 #include <span>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -295,7 +290,8 @@ awj::compat::expected<ClassifiedWork, std::string> classify_work_for_avif(
     std::atomic<bool> failed{};
     std::mutex failure_mutex;
     std::exception_ptr failure;
-    const auto run_probes = [&, policy = encoding_defaults::current_memory_policy()] {
+    const auto run_probes = [&, language = message_language, policy = encoding_defaults::current_memory_policy()] {
+      const ScopedMessageLanguage scope{language};
       const encoding_defaults::ScopedMemoryPolicy memory_scope{policy};
       try {
         WicFallbackComApartment com{cfg.allow_wic_fallback};
@@ -1203,9 +1199,10 @@ WorkExecutionResult encode_work_groups(
     execution.worker_failures = worker_failures.load();
     return execution;
   }
-  for (const int worker_index : std::views::iota(0, jobs)) {
+  for (int worker_index = 0; worker_index < jobs; ++worker_index) {
     try {
-      workers.emplace_back([&, policy = encoding_defaults::current_memory_policy()] {
+      workers.emplace_back([&, language = message_language, policy = encoding_defaults::current_memory_policy()] {
+        const ScopedMessageLanguage scope{language};
         struct WorkerCapacityGuard {
           std::atomic<int>& capacity;
           WorkMemoryAdmission& memory;
@@ -1723,7 +1720,7 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
     }
 
     const auto disambiguated_count =
-        awj::compat::ranges::count_if(files, &ImageFile::extension_disambiguated);
+        std::count_if(files.begin(), files.end(), [](const auto& file) { return file.extension_disambiguated; });
     if (disambiguated_count > 0) {
       pipeline_detail::best_effort([&] {
         const auto text = awj::message_format("[WARN] 同名不同扩展: {} 个输入会自动保留源扩展名，"

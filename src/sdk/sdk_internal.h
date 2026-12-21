@@ -40,6 +40,7 @@ struct awj_frame {
 
 struct awj_result {
   std::vector<std::byte> bytes{};
+  uint32_t flags{};
   awj_diagnostics diagnostics{sizeof(awj_diagnostics), AWJ_ABI_VERSION, 0, 0, 0, 0, 0, 1};
 };
 
@@ -67,6 +68,10 @@ awj_status native_encode(awj_context& context, const awj_frame& frame,
                          const awj_encode_options& options, awj_result& output);
 awj_status native_transcode_image(awj_context& context, uint32_t format, const uint8_t* data,
     uint64_t size, bool assume_srgb, const awj_encode_options& options, awj_result& output);
+enum class Operation { validate, frame, image, cli };
+awj_status convert(awj_context& context, Operation operation, const awj_conversion_options& options,
+                   const awj_frame* frame, uint32_t format, const uint8_t* data, uint64_t size,
+                   bool assume_srgb, awj_result& output);
 uint64_t native_capabilities() noexcept;
 using WireHeader = std::array<uint8_t, 160>;
 WireHeader encode_wire_header(const awj_frame_desc& desc, const Layout& shape);

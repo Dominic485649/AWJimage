@@ -29,6 +29,23 @@ int main() {
     std::unique_ptr<awj_result, decltype(&awj_result_release)> result(raw_result, awj_result_release);
     if (!awj_result_data(result.get()) || awj_result_size(result.get()) == 0) return 1;
   }
+  if (awj_capabilities() & AWJ_CAP_CONVERSION_OPTIONS) {
+    const char* args[] = {"-f", "png", "--resize", "fixed", "--scale", "50", "--alpha", "off"};
+    awj_conversion_options options;
+    awj_conversion_options_init(&options);
+    options.argc = sizeof(args) / sizeof(args[0]);
+    options.argv = args;
+    options.max_output_bytes = 1024 * 1024;
+    awj_result* output{};
+    if (awj_validate_conversion(context.get(), &options) != AWJ_OK ||
+        awj_encode_ex(context.get(), frame.get(), &options, &output) != AWJ_OK) {
+      std::fprintf(stderr, "%s\n", awj_last_error());
+      return 1;
+    }
+    std::unique_ptr<awj_result, decltype(&awj_result_release)> result(output, awj_result_release);
+    if (awj_result_size(output) < 24 || awj_result_data(output)[0] != 137 ||
+        awj_result_data(output)[19] != 1 || awj_result_data(output)[23] != 1) return 1;
+  }
   std::printf("C++17 consumer: five encoders through C ABI, version=%s\n", awj_version());
   return 0;
 }

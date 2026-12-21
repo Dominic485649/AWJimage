@@ -1,6 +1,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "../compat/stdlib_compat.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

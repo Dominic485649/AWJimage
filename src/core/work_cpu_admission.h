@@ -10,7 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
-#include <stop_token>
+#include "../compat/stoppable_wait.h"
 #include <utility>
 
 namespace awj {
@@ -169,7 +169,7 @@ class WorkCpuAdmission final {
     //
     // 取消采用协作式处理：此处观察到停止请求时会释放租约并返回 0。编解码执行期间收到
     // 停止请求不会释放仍在使用的 CPU；调整或重置前必须先等待执行结束并完成清理。
-    [[nodiscard]] int try_resize(int requested, std::stop_token stop = {}) noexcept {
+    [[nodiscard]] int try_resize(int requested, awj::compat::stop_token stop = {}) noexcept {
       if (!state_) return 0;
       const auto state = state_;
       std::unique_lock lock{state->mutex};
@@ -233,14 +233,14 @@ class WorkCpuAdmission final {
   // 排队期间不占 CPU 额度。先入先出（FIFO）防止后到的申请越过等待者。最多允许 128 个等待者
   // （另加已准入的持有者）；超出时抛出 length_error。分配或等待失败会向上传播，且不
   // 保留请求或额度。已收到停止请求时直接返回 nullopt。
-  [[nodiscard]] std::optional<Lease> acquire(int requested, std::stop_token stop = {}) {
+  [[nodiscard]] std::optional<Lease> acquire(int requested, awj::compat::stop_token stop = {}) {
     const auto state = state_;
     std::unique_lock lock{state->mutex};
     if (stop.stop_requested()) return std::nullopt;
     if (state->waiting.size() >= static_cast<std::size_t>(max_budget))
       throw std::length_error("Too many CPU admission waiters");
     WaitingRequest request{*state, std::clamp(requested, 1, state->budget)};
-    state->cv.wait(lock, stop, [&] {
+    awj::compat::stoppable_wait(state->cv, lock, stop, [&] {
       return request.position == state->waiting.begin() && state->used < state->budget;
     });
     if (stop.stop_requested()) return std::nullopt;

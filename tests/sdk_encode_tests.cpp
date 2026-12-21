@@ -1,13 +1,21 @@
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
 #include "awj/awj.h"
+#include <jxl/decode.h>
 #include <array>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <cstring>
 #include <memory>
 #include <span>
@@ -115,6 +123,136 @@ int main() {
     CHECK(std::memcmp(pixels, original.data(), size) == 0);
     awj_result_release(result);
   }
+  {
+    const auto caps = AWJ_CAP_CONVERSION_OPTIONS | AWJ_CAP_FILE_PIPELINE | AWJ_CAP_JPEG_INPUT;
+    CHECK((awj_capabilities() & caps) == caps);
+    awj_conversion_options conversion;
+    awj_conversion_options_init(&conversion);
+    const auto set = [&](const auto& args) {
+      conversion.argc = static_cast<uint32_t>(std::size(args));
+      conversion.argv = args;
+    };
+    const char* invalid[] = {"-f", "jpg", "--jpg-progressive", "2", "--no-huffman"};
+    set(invalid);
+    CHECK(awj_validate_conversion(context, &conversion) == AWJ_INVALID_ARGUMENT);
+    CHECK(awj_encode_ex(context, frame, &conversion, &result) == AWJ_INVALID_ARGUMENT && !result);
+    const char* path[] = {"--preset-file", "do-not-read.jsonc"};
+    set(path);
+    CHECK(awj_validate_conversion(context, &conversion) == AWJ_INVALID_ARGUMENT);
+    const char* png[] = {"-f", "png", "--resize", "fixed", "--width", "16", "--height", "10",
+                         "-d", "16", "--alpha", "off"};
+    set(png);
+    CHECK(awj_validate_conversion(context, &conversion) == AWJ_OK);
+    conversion.max_output_bytes = 1;
+    CHECK(awj_encode_ex(context, frame, &conversion, &result) == AWJ_LIMIT_EXCEEDED && !result);
+    conversion.max_output_bytes = 0;
+    CHECK(awj_encode_ex(context, frame, &conversion, &result) == AWJ_OK);
+    auto image = decoder(AWJ_CODEC_PNG)->decode_memory({reinterpret_cast<const std::byte*>(awj_result_data(result)),
+        static_cast<size_t>(awj_result_size(result))}, "resize");
+    CHECK(image && image->image.width == 16 && image->image.height == 10 && image->image.bit_depth == 16);
+    awj_result_release(result);
+    const char* jpg[] = {"-f", "jpgli", "-q", "90", "--color", "yuv", "--chroma", "444",
+                         "--jpg-progressive", "0", "--no-huffman", "--gainmap", "off"};
+    set(jpg);
+    awj_result* original_jpeg{};
+    CHECK(awj_encode_ex(context, frame, &conversion, &original_jpeg) == AWJ_OK);
+    const auto* bytes = awj_result_data(original_jpeg);
+    const auto length = static_cast<size_t>(awj_result_size(original_jpeg));
+    CHECK(length > 4 && bytes[0] == 0xff && bytes[1] == 0xd8);
+    const char* jxl[] = {"-f", "jxl", "-d", "8", "--keep-metadata", "--jpeg-lossless"};
+    set(jxl);
+    std::vector<uint8_t> motion(bytes, bytes + length);
+    motion.insert(motion.end(), {0,0,0,12,'f','t','y','p','i','s','o','m'});
+    conversion.flags = AWJ_CONVERT_STILL_ONLY;
+    CHECK(awj_transcode_image_ex(context, AWJ_INPUT_JPEG, motion.data(), motion.size(), 1, &conversion, &result) == AWJ_OK);
+    CHECK(awj_result_flags(result) & AWJ_RESULT_JPEG_RECONSTRUCTION);
+    std::unique_ptr<JxlDecoder, decltype(&JxlDecoderDestroy)> verify{JxlDecoderCreate(nullptr), JxlDecoderDestroy};
+    CHECK(verify && JxlDecoderSubscribeEvents(verify.get(), JXL_DEC_JPEG_RECONSTRUCTION | JXL_DEC_FULL_IMAGE) == JXL_DEC_SUCCESS);
+    CHECK(JxlDecoderSetInput(verify.get(), awj_result_data(result), awj_result_size(result)) == JXL_DEC_SUCCESS);
+    JxlDecoderCloseInput(verify.get());
+    std::vector<uint8_t> restored(length + 1024);
+    CHECK(JxlDecoderProcessInput(verify.get()) == JXL_DEC_JPEG_RECONSTRUCTION);
+    CHECK(JxlDecoderSetJPEGBuffer(verify.get(), restored.data(), restored.size()) == JXL_DEC_SUCCESS);
+    CHECK(JxlDecoderProcessInput(verify.get()) == JXL_DEC_FULL_IMAGE);
+    CHECK(restored.size() - JxlDecoderReleaseJPEGBuffer(verify.get()) == length);
+    CHECK(std::memcmp(bytes, restored.data(), length) == 0);
+    CHECK(JxlDecoderProcessInput(verify.get()) == JXL_DEC_SUCCESS);
+    verify.reset();
+    awj_result_release(result);
+    const char* rgb14[] = {"-f", "jxl", "-d", "14", "--color", "rgb", "--no-jpeg-lossless"};
+    set(rgb14);
+    CHECK(awj_transcode_image_ex(context, AWJ_INPUT_JPEG, bytes, length, 1, &conversion, &result) == AWJ_OK);
+    CHECK(!(awj_result_flags(result) & AWJ_RESULT_JPEG_RECONSTRUCTION));
+    awj_result_release(result);
+    CHECK(awj_transcode_image_ex(context, AWJ_INPUT_JPEG_GAIN_MAP, bytes, length, 1, &conversion, &result) == AWJ_UNSUPPORTED && !result);
+    conversion.flags = 0;
+    // Only the file entry point may read a preset or create named output.
+    namespace fs = std::filesystem;
+    const auto root = "sdk-batch-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto input_dir = root + "/in", output_dir = root + "/out", preset = root + "/sample.jsonc";
+    const auto input_file = input_dir + "/photo.jpg", output_file = output_dir + "/photo-test.png";
+    CHECK(fs::create_directory(root) && fs::create_directory(input_dir) && fs::create_directory(output_dir));
+    {
+      std::ofstream jpeg(input_file, std::ios::binary);
+      jpeg.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(length));
+      std::ofstream json(preset);
+      json << "{\n// SDK\n\"schema\":1,\"name\":\"sample\",\"formats\":{\"png\":{\"bit_depth\":16}}}\n";
+      CHECK(jpeg && json);
+    }
+    const char* files[] = {"--lang", "en", "-i", input_dir.c_str(), "-o", output_dir.c_str(),
+                           "-f", "png", "-m", "{name}-test", "--collision", "skip", "--preset-file", preset.c_str(),
+                           "--no-delete-source", "--no-log", "--threads", "1", "--memory", "256MiB"};
+    set(files);
+    unsigned messages{};
+    conversion.message = [](void* user, const char* line) { if (*line) ++*static_cast<unsigned*>(user); };
+    conversion.user = &messages;
+    CHECK(awj_run_cli(context, &conversion, nullptr, 0, &result) == AWJ_OK);
+    CHECK(messages && result && !awj_result_size(result) && fs::exists(output_file) && fs::exists(input_file));
+    awj_result_release(result);
+    auto file_image = decoder(AWJ_CODEC_PNG)->decode(output_file);
+    CHECK(file_image && file_image->image.bit_depth == 16);
+    const char* stdout_args[] = {"-i", input_file.c_str(), "-f", "png", "-o", "-", "--resize", "fixed", "--scale", "50"};
+    set(stdout_args);
+    CHECK(awj_run_cli(context, &conversion, nullptr, 0, &result) == AWJ_OK && result);
+    auto piped = decoder(AWJ_CODEC_PNG)->decode_memory({reinterpret_cast<const std::byte*>(awj_result_data(result)),
+        static_cast<size_t>(awj_result_size(result))}, "pipe");
+    CHECK(piped && piped->image.width == width/2 && piped->image.height == height/2);
+    awj_result_release(result);
+    CHECK(fs::remove(output_file) && fs::remove(input_file) && fs::remove(preset));
+    CHECK(fs::remove(input_dir) && fs::remove(output_dir) && fs::remove(root));
+    awj_result_release(original_jpeg);
+    std::ifstream heic(std::filesystem::path{AWJ_HEIF_TEST_DATA} / "rainbow-451x461.heic", std::ios::binary);
+    CHECK(heic);
+    std::vector<uint8_t> heic_data{std::istreambuf_iterator<char>{heic}, std::istreambuf_iterator<char>{}};
+    const char* preview[] = {"-f", "png", "--resize", "downscale", "--long-edge", "100"};
+    set(preview);
+    conversion.flags = AWJ_CONVERT_STILL_ONLY;
+    CHECK(awj_transcode_image_ex(context, AWJ_INPUT_HEIF, heic_data.data(), heic_data.size(), 1, &conversion, &result) == AWJ_OK);
+    auto still = decoder(AWJ_CODEC_PNG)->decode_memory({reinterpret_cast<const std::byte*>(awj_result_data(result)),
+        static_cast<size_t>(awj_result_size(result))}, "heic");
+    CHECK(still && still->image.height == 100 && still->image.width < 100);
+    awj_result_release(result);
+    conversion.flags = 0;
+    const char* avif[] = {"-f", "avif", "-q", "70", "--speed", "9", "--avif-encoder", "aom",
+                          "--color", "yuv", "--chroma", "420", "--alpha", "off", "--avif-progressive"};
+    set(avif);
+    CHECK(awj_encode_ex(context, frame, &conversion, &result) == AWJ_OK);
+    awj_result_release(result);
+    const char* webp[] = {"-f", "webp", "-q", "92", "--visual-quality", "45", "--visual-quality-fallback"};
+    set(webp);
+    CHECK(awj_encode_ex(context, frame, &conversion, &result) == AWJ_OK);
+    awj_result_release(result);
+
+    std::array<uint16_t, 8> fp16{0x3400,0x3800,0x3c00,0x3c00,0,0x3c00,0,0x3c00};
+    const char* pipe[] = {"--stdin-scrgb", "2x1", "--in-range", "sdr", "--stdout-scrgb", "--out-range", "sdr"};
+    set(pipe);
+    auto input = reinterpret_cast<const uint8_t*>(fp16.data());
+    CHECK(awj_run_cli(context, &conversion, input, sizeof(fp16)-1, &result) == AWJ_INVALID_ARGUMENT && !result);
+    CHECK(awj_run_cli(context, &conversion, input, sizeof(fp16), &result) == AWJ_OK);
+    CHECK(awj_result_size(result) == sizeof(fp16));
+    awj_result_release(result);
+    CHECK(std::memcmp(pixels, original.data(), size) == 0);
+  }
   options.codec = AWJ_CODEC_JPG; options.lossless = 1;
   CHECK(awj_encode(context, frame, &options, &result) == AWJ_UNSUPPORTED && !result);
   awj_frame_release(frame);
@@ -215,6 +353,21 @@ int main() {
       CHECK(decoded->image.source_info && decoded->image.source_info->source_has_gain_map == (codec == AWJ_CODEC_JPG));
       auto signal = awj::hdr::has_explicit_hdr_signal(decoded->image);
       CHECK(signal && *signal == (codec != AWJ_CODEC_WEBP));
+      if (codec == AWJ_CODEC_JPG && primaries == 9 && transfer == 16) {
+        awj_conversion_options hdr;
+        awj_conversion_options_init(&hdr);
+        const char* args[] = {"-f", "png", "-d", "16", "--resize", "fixed", "--scale", "50"};
+        hdr.argc = static_cast<uint32_t>(std::size(args));
+        hdr.argv = args;
+        hdr.flags = AWJ_CONVERT_STILL_ONLY;
+        awj_result* preview{};
+        CHECK(awj_transcode_image_ex(context, AWJ_INPUT_JPEG, awj_result_data(result),
+            awj_result_size(result), 0, &hdr, &preview) == AWJ_OK);
+        auto checked = decoder(AWJ_CODEC_PNG)->decode_memory({reinterpret_cast<const std::byte*>(awj_result_data(preview)),
+            static_cast<size_t>(awj_result_size(preview))}, "hdr-preview");
+        CHECK(checked && checked->image.width == width/2 && checked->image.height == height/2);
+        awj_result_release(preview);
+      }
       CHECK(hdr_pixels == saved_hdr);
       awj_result_release(result);
     }
@@ -229,6 +382,9 @@ int main() {
   awj_result_release(result); awj_frame_release(frame);
   CHECK(awj_frame_create(context, &desc, nullptr, &frame) == AWJ_OK);
   awj_context_cancel(context);
+  awj_conversion_options canceled;
+  awj_conversion_options_init(&canceled);
+  CHECK(awj_encode_ex(context, frame, &canceled, &result) == AWJ_CANCELLED && !result);
   CHECK(awj_encode(context, frame, &options, &result) == AWJ_CANCELLED && !result);
   awj_frame_release(frame); awj_context_destroy(context);
   std::puts("五种编码器的 C ABI 内存编码/解码、只读 padding、负 stride、CPU 布局、FP16 与视觉质量路径通过。");

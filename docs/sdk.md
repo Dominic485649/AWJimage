@@ -6,6 +6,71 @@ C99、C++11 和 C++17 调用方都使用 `awj/awj.h`。1.5.0 新增 `AWJ_CODEC_J
 
 SDK 和桌面程序分包提供。许可证见 `LICENSE`，第三方许可见 `THIRD_PARTY_NOTICES.txt` 和 `licenses/`。
 
+## 1.5.2 的完整转换接口
+
+Windows x64、Linux x64 和鸿蒙 ARM64 API 26 共用 `awj/awj.h`。本次为本地 SDK 构建，沿用 ABI 1。原有结构体与释放方式不变。旧程序可继续调用 `awj_encode` 和 `awj_transcode_image`。需要在同一程序中兼容旧动态库时，先查询能力，再动态解析新增符号。直接链接新增符号的程序需要 1.5.2 或更高版本的动态库。
+
+| 能力位 | 入口和用途 |
+| --- | --- |
+| `AWJ_CAP_CONVERSION_OPTIONS` | `awj_conversion_options_init` 初始化，`awj_validate_conversion` 校验内存转换参数，`awj_encode_ex` 编码现有帧，`awj_transcode_image_ex` 处理完整图片字节 |
+| `AWJ_CAP_JPEG_INPUT` | 两个图片字节入口都接受 `AWJ_INPUT_JPEG`，可处理普通 JPG 和 ISO 21496-1 增益图 JPG。原有 `AWJ_INPUT_JPEG_GAIN_MAP` 仍要求有效增益图 |
+| `AWJ_CAP_FILE_PIPELINE` | `awj_run_cli` 处理文件、目录、预设、查询以及 scRGB 管道。该入口能修改文件系统，只能使用可信参数 |
+
+### 内存帧和原图字节
+
+`argv` 是独立 UTF-8 字符串数组，不包含程序名。一个值占一个元素，含空格的路径也只占一个元素。所有指针都需保持到同步调用结束。用 `awj_conversion_options_init` 设置结构大小与 ABI 版本，其余字段初始为零。示例中的调用方持有 context、原始 JPEG 字节和结果指针。
+
+```c
+#include <awj/awj.h>
+
+awj_status convert_cover(awj_context* ctx, const uint8_t* jpeg, uint64_t size,
+                         awj_result** result) {
+  const char* args[] = {"-f", "jxl", "-d", "8", "--jpeg-lossless", "--keep-metadata"};
+  awj_conversion_options opt;
+  awj_conversion_options_init(&opt);
+  opt.argc = (uint32_t)(sizeof(args) / sizeof(args[0]));
+  opt.argv = args;
+  opt.max_output_bytes = 64ull * 1024 * 1024;
+  opt.flags = AWJ_CONVERT_STILL_ONLY;
+  return awj_transcode_image_ex(ctx, AWJ_INPUT_JPEG, jpeg, size, 1, &opt, result);
+}
+```
+
+- 原图可传 `AWJ_INPUT_HEIF`、`AWJ_INPUT_AVIF` 或上述两种 JPEG。HEIC 使用容器主图，识别方向、ICC 和受支持的 HDR 增益图。无标记的 HEIF、AVIF 仅在 `assume_untagged_srgb=1` 且满足条件时采用 sRGB。调用方应把原始图片资源交给 SDK，分离存储的动态照片只传照片部分。
+- `AWJ_CONVERT_STILL_ONLY` 让 AVIF 使用静态主图或首帧。普通 JPEG 在首张图的 EOI 结束处截断，避免把附加视频写入 JXL 的重建数据。ISO 增益图 JPEG 保留配对图层的解码路径。SDK 不解析独立的视频文件。
+- `awj_encode_ex(ctx, frame, &opt, &result)` 复用 `awj_frame_create` 创建的帧。已解码像素无法恢复原始 JPEG 码流。设置 `copy_policy=AWJ_COPY_REQUIRE_BORROWED` 时遵循原有帧导入约束，压缩字节输入返回 `AWJ_COPY_REQUIRED`。
+- 用 `awj_result_data`、`awj_result_size` 读取结果，再调用 `awj_result_release`。结果有效期内用 `awj_result_flags` 查询标志。`AWJ_RESULT_JPEG_RECONSTRUCTION` 表示 JXL 具备可逆 JPEG 重建数据，缩放、去除元数据、增益图或不兼容码流等会走像素路径。`AWJ_RESULT_VISUAL_QUALITY_MISSED` 表示返回了未达到目标的候选。
+- `max_output_bytes` 限制交还给调用方的字节数，0 使用 context 内存预算。该限制不约束文件大小，也不表示编码器在生成结果之前就能预知大小。内存入口拒绝路径、文件操作、预设文件、CPU 亲和性和管道控制参数。
+
+### 格式默认值及联动
+
+新入口调用 CLI 解析器，省略参数会使用目标格式的默认值。旧 `awj_encode_options_init` 继续使用原来的质量 80、速度 6。可先用 `awj_validate_conversion` 校验参数，输入类型、尺寸和 HDR 信号等条件在实际转换时检查。
+
+| 格式 | 默认质量 | 默认速度 | 位深 | 颜色表示和采样 |
+| --- | ---: | ---: | --- | --- |
+| AVIF | 70 | 5 | 8、10、12 | 默认 YUV，也可选 RGB。YUV 支持 auto、444、422、420、400，RGB 固定 444 |
+| WebP | 95 | 4 | 8 | 自动 |
+| JXL | 85 | 6 | 8、10、12、14、16 | 默认 XYB，可选 RGB。可逆 JPG 转封装要求 8 位、保留元数据 |
+| JPG | 90 | 不传 | 8 | 默认 YUV，可选 XYB。采样 auto、444、422、420。参数使用 jpg，SDK 兼容 jpgli |
+| PNG | 100 | 不传 | 8、16 | 自动，禁用视觉质量 |
+
+- `--quality` 与可选的 `--visual-quality` 各自保留。均为正整数，超过 100 按 100 处理，指定视觉质量时优先搜索。默认允许回退，`--no-visual-quality-fallback` 要求达到目标。支持速度的格式接受 0 到 10。
+- `--resize` 支持 auto、none、manual、upscale、downscale、fixed。可组合 `--width`、`--height`、`--long-edge`、`--short-edge`、`--scale`。fixed 可使用目标画布，或单独指定百分比。
+- `--color` 可选 source 跟随源。`--alpha` 支持 auto、force、off。`--gainmap` 支持 off、auto-1/16（默认）、auto-1/4、auto-full、force-1/16、force-1/4、force-full。强制生成要求 HDR 输入。原色、传递函数、矩阵和范围沿用 CLI 的 CICP 参数。
+- JPG 的 `--jpg-progressive` 默认 2，可选 0、1、2。禁用哈夫曼优化时同时传 `--jpg-progressive 0 --no-huffman`。AVIF 支持自动渐进或 2 到 4 层的尺寸、比例、质量与透明通道质量设置，动画支持调优与关键帧间隔。
+
+### 文件、预设、查询和 scRGB
+
+`awj_run_cli(ctx, &opt, input, size, &result)` 直接调用原生处理流程。常规文件及查询传入 `NULL, 0`，并把 `flags` 和 `copy_policy` 留为零。无需安装 AWJ 程序。该函数不更改标准输入输出或注册信号处理器。
+
+- 用 `--lang zh --help-all` 获得当前平台的完整参数表。`--help`、`--version`、`--list-presets` 各自单独调用。结果使用 UTF-8，按字节长度读取，不保证有结尾零。
+- 文件任务请明确指定 `-i`。例如 `-i input -o out -f avif --preset-file photo.jsonc --template {name}_{index} --collision number --log`。支持目录、同名策略、元数据、日志、命名和平台选项。按名称查询预设使用宿主程序旁的 preset 目录，读取时不迁移原文件。允许从 JSONC 加载低优先级参数、格式字段和高优先级参数。移入回收站必须由调用方显式传入 `--delete-source`，并取决于系统回收站服务。
+- `-o -` 返回单张编码字节，`--stdout-scrgb` 返回线性 BT.709、RGBA FP16 小端紧密排列的裸帧。`--stdin-scrgb WxH` 要求 `input` 恰好有宽 × 高 × 8 字节。可用 `--in-range`、`--out-range` 指定 auto、sdr 或 hdr。裸帧参考白为 80 nit，自动检测缺少依据时回退到 SDR。
+- 文件写出成功时返回空结果，仍需释放。`message(user, text)` 可接收进度和警告，文本在回调结束时失效。回调可能来自工作线程，不能抛异常或销毁当前对象。文件批处理失败时，已完成的文件会保留。
+- `--threads` 和 `--memory` 受 context 上限约束，默认 context 为 1 线程、512 MiB 单帧、1 GiB 内存。解除 CLI 限制仍受调用方预算限制。显式 `--cpu-affinity` 在 Windows 临时设置进程掩码，可能影响同进程的其他工作，在 POSIX 系统设置调用线程掩码，结束时尝试恢复。宿主无法接受此影响时请省略。
+- `--timeout` 为 1 到 1440 分钟，默认 20。单次内存或管道转换、批处理中的单项到期后会请求停止本次调用，返回 `AWJ_TIMEOUT`，可继续使用 context。取消需要编码器配合。`awj_context_cancel` 永久取消整个 context。
+- 失败时结果指针清空，立即读取当前线程的 `awj_last_error()`。无效参数返回 `AWJ_INVALID_ARGUMENT`，能力或输入不支持返回 `AWJ_UNSUPPORTED`，超限返回 `AWJ_LIMIT_EXCEEDED`，预算正被占用返回 `AWJ_BUSY`，文件批处理失败返回 `AWJ_IO_ERROR`，取消返回 `AWJ_CANCELLED`。
+
 ## 选择平台
 
 | 平台 | 支持范围 |

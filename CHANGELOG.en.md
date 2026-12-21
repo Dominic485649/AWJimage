@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.2 - 2026-12-20
+
+### Local SDK build
+
+- The Windows, Linux and HarmonyOS SDKs now share CLI conversion options, batch processing, presets and scRGB pipes. ABI 1 remains compatible.
+- Added ordinary JPEG input, reversible JPEG to JXL conversion, still image selection and 14-bit JXL output.
+- This version is for local integration only. The next update will use 1.5.3.
+
 ## 1.5.1 - 2026-12-14
 
 ### HDR images

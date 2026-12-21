@@ -710,7 +710,9 @@ void inspect_jpeg_app(unsigned marker, std::span<const std::byte> bytes, JpegGai
 
 // Bounded APP segments, not an ISO JPEG parser. Entropy is skipped with JPEG
 // byte-stuffing/restart rules; a secondary JPEG is inspected only for candidates.
-JpegGainMapMarkers jpeg_gain_map_markers(std::span<const std::byte> bytes) {
+JpegGainMapMarkers jpeg_gain_map_markers(std::span<const std::byte> bytes,
+                                        std::size_t* primary_end = nullptr) {
+  if (primary_end) *primary_end = 0;
   JpegGainMapMarkers found;
   if (bytes.size() < 2 || bytes[0] != std::byte{0xff} || bytes[1] != std::byte{0xd8}) return found;
   bool entropy = false, between_images = false;
@@ -747,7 +749,13 @@ JpegGainMapMarkers jpeg_gain_map_markers(std::span<const std::byte> bytes) {
       if (marker == 0xda && !layer.sos) layer.sos = pos - 2;
     }
 #endif
-    if (marker == 0xd9) { between_images = true; continue; }
+    if (marker == 0xd9) {
+      // Only requested after ruling out gain maps. Do not feed a motion trailer
+      // to libjxl's reversible JPEG reconstruction stream.
+      if (primary_end) { *primary_end = pos; return found; }
+      between_images = true;
+      continue;
+    }
     if (marker == 0xd8) { ++image_index; continue; }
     if (marker == 1 || (marker >= 0xd0 && marker <= 0xd7)) continue;
     if (pos + 2 > bytes.size()) break;
@@ -760,7 +768,7 @@ JpegGainMapMarkers jpeg_gain_map_markers(std::span<const std::byte> bytes) {
     if (marker >= 0xe0 && marker <= 0xef) inspect_jpeg_app(marker, bytes.subspan(pos + 2, length - 2), found,image_index,true);
     pos += length;
     if (marker == 0xda) {
-      if (!found.candidate()) return found; // Ordinary JPEG never scans entropy.
+      if (!primary_end && !found.candidate()) return found; // Header-only probe for ordinary JPEG.
       entropy = true;
     }
   }

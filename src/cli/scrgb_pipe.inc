@@ -1,7 +1,7 @@
-std::expected<std::uint32_t, std::string> parse_dimension(
+awj::compat::expected<std::uint32_t, std::string> parse_dimension(
     std::wstring_view value) {
   if (value.empty() || value.size() > 10) {
-    return std::unexpected{awj::message("scRGB 尺寸必须是正整数。", "scRGB dimensions must be positive integers.")};
+    return awj::compat::unexpected{awj::message("scRGB 尺寸必须是正整数。", "scRGB dimensions must be positive integers.")};
   }
   std::uint64_t parsed = 0;
   for (const wchar_t ch : value) {
@@ -9,11 +9,11 @@ std::expected<std::uint32_t, std::string> parse_dimension(
         parsed > (std::numeric_limits<std::uint32_t>::max() -
                   static_cast<std::uint32_t>(ch - L'0')) /
                      10u) {
-      return std::unexpected{awj::message("scRGB 尺寸必须是 1 到 4294967295 的整数。", "scRGB dimensions must be between 1 and 4294967295.")};
+      return awj::compat::unexpected{awj::message("scRGB 尺寸必须是 1 到 4294967295 的整数。", "scRGB dimensions must be between 1 and 4294967295.")};
     }
     parsed = parsed * 10u + static_cast<std::uint32_t>(ch - L'0');
   }
-  if (parsed == 0) return std::unexpected{awj::message("scRGB 尺寸不能为零。", "scRGB dimensions cannot be zero.")};
+  if (parsed == 0) return awj::compat::unexpected{awj::message("scRGB 尺寸不能为零。", "scRGB dimensions cannot be zero.")};
   return static_cast<std::uint32_t>(parsed);
 }
 
@@ -95,32 +95,32 @@ std::optional<bool> primary_display_hdr() {
   return {};
 }
 
-std::expected<PipeOptions, std::string> extract_pipe_options(std::vector<std::wstring>& args) {
+awj::compat::expected<PipeOptions, std::string> extract_pipe_options(std::vector<std::wstring>& args) {
   PipeOptions result;
   std::vector<std::wstring> filtered;
   bool input = false, output = false, in_range = false, out_range = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
     auto option = args[i];
-    std::ranges::transform(option, option.begin(), [](wchar_t c){ return static_cast<wchar_t>(std::towlower(c)); });
+    awj::compat::ranges::transform(option, option.begin(), [](wchar_t c){ return static_cast<wchar_t>(std::towlower(c)); });
     if (option == L"--stdout-scrgb") {
-      if (result.raw_output) return std::unexpected{awj::message("重复的 --stdout-scrgb。", "Duplicate --stdout-scrgb.")};
+      if (result.raw_output) return awj::compat::unexpected{awj::message("重复的 --stdout-scrgb。", "Duplicate --stdout-scrgb.")};
       result.raw_output = true;
     } else if (option == L"--stdin-scrgb") {
-      if (result.input || ++i >= args.size()) return std::unexpected{awj::message("--stdin-scrgb 需要唯一的 WxH。", "--stdin-scrgb requires a single WxH.")};
+      if (result.input || ++i >= args.size()) return awj::compat::unexpected{awj::message("--stdin-scrgb 需要唯一的 WxH。", "--stdin-scrgb requires a single WxH.")};
       const auto at = args[i].find_first_of(L"xX");
-      if (at == std::wstring::npos) return std::unexpected{awj::message("--stdin-scrgb 尺寸应为 WxH。", "--stdin-scrgb expects WxH.")};
+      if (at == std::wstring::npos) return awj::compat::unexpected{awj::message("--stdin-scrgb 尺寸应为 WxH。", "--stdin-scrgb expects WxH.")};
       const auto size = std::wstring_view{args[i]};
       auto w = parse_dimension(size.substr(0, at)), h = parse_dimension(size.substr(at + 1));
-      if (!w || !h) return std::unexpected{!w ? w.error() : h.error()};
+      if (!w || !h) return awj::compat::unexpected{!w ? w.error() : h.error()};
       result.input = FrameSpec{*w, *h};
     } else if (option == L"--in-range" || option == L"--out-range") {
       const bool in = option == L"--in-range";
       if (std::exchange(in ? in_range : out_range, true) || ++i >= args.size())
-        return std::unexpected{awj::message("动态范围选项需要唯一的 auto、sdr 或 hdr。", "Specify each range once with auto, sdr or hdr.")};
+        return awj::compat::unexpected{awj::message("动态范围选项需要唯一的 auto、sdr 或 hdr。", "Specify each range once with auto, sdr or hdr.")};
       auto& range = in ? result.input_hdr : result.output_hdr;
       if (args[i] == L"sdr") range = false;
       else if (args[i] == L"hdr") range = true;
-      else if (args[i] != L"auto") return std::unexpected{awj::message("动态范围只支持 auto、sdr、hdr。", "Range must be auto, sdr or hdr.")};
+      else if (args[i] != L"auto") return awj::compat::unexpected{awj::message("动态范围只支持 auto、sdr、hdr。", "Range must be auto, sdr or hdr.")};
     } else {
       if (option == L"-i" || option == L"--input") input = true;
       if (option == L"-o" || option == L"--output") {
@@ -131,20 +131,21 @@ std::expected<PipeOptions, std::string> extract_pipe_options(std::vector<std::ws
       if (awj::cli_takes_value(option) && i + 1 < args.size()) filtered.push_back(std::move(args[++i]));
     }
   }
-  if (input && result.input) return std::unexpected{awj::message("--stdin-scrgb 不能与 --input 同时使用。", "--stdin-scrgb conflicts with --input.")};
-  if (result.raw_output && output) return std::unexpected{awj::message("--stdout-scrgb 不能与 --output 同时使用。", "--stdout-scrgb conflicts with --output.")};
+  if (input && result.input) return awj::compat::unexpected{awj::message("--stdin-scrgb 不能与 --input 同时使用。", "--stdin-scrgb conflicts with --input.")};
+  if (result.raw_output && output) return awj::compat::unexpected{awj::message("--stdout-scrgb 不能与 --output 同时使用。", "--stdout-scrgb conflicts with --output.")};
   if (!result.input && !result.raw_output && (in_range || out_range))
-    return std::unexpected{awj::message("--in-range 和 --out-range 仅适用于 scRGB 管道。", "--in-range and --out-range require an scRGB pipe.")};
-  if (result.active() && !input && !result.input) return std::unexpected{awj::message("管道模式需要一个输入。", "Pipe mode requires one input.")};
+    return awj::compat::unexpected{awj::message("--in-range 和 --out-range 仅适用于 scRGB 管道。", "--in-range and --out-range require an scRGB pipe.")};
+  if (result.active() && !input && !result.input) return awj::compat::unexpected{awj::message("管道模式需要一个输入。", "Pipe mode requires one input.")};
   args = std::move(filtered);
   return result;
 }
 
+#ifndef AWJ_SDK_BUILD
 #ifdef _WIN32
 // Redirected standard handles are synchronous. Interrupt only the current
 // operation, including a stop racing the short interval before kernel entry.
 template<class Operation>
-DWORD pipe_io(std::stop_token stop, Operation operation) {
+DWORD pipe_io(awj::compat::stop_token stop, Operation operation) {
   const auto id = GetCurrentThreadId();
   std::atomic_bool pending{false};
   std::stop_callback interrupt{stop, [&pending, id] {
@@ -164,78 +165,81 @@ DWORD pipe_io(std::stop_token stop, Operation operation) {
 }
 #endif
 
-std::expected<int, std::string> write_binary(std::span<const std::byte> bytes, std::stop_token stop) {
+awj::compat::expected<int, std::string> write_binary(std::span<const std::byte> bytes, awj::compat::stop_token stop) {
 #ifdef _WIN32
   auto output = GetStdHandle(STD_OUTPUT_HANDLE);
   DWORD mode{};
   if (!output || output == INVALID_HANDLE_VALUE || GetConsoleMode(output, &mode))
-    return std::unexpected{awj::message("请将二进制 stdout 重定向到文件或管道。", "Redirect binary stdout to a file or pipe.")};
+    return awj::compat::unexpected{awj::message("请将二进制 stdout 重定向到文件或管道。", "Redirect binary stdout to a file or pipe.")};
 #else
-  if (isatty(STDOUT_FILENO)) return std::unexpected{awj::message("请将二进制 stdout 重定向到文件或管道。", "Redirect binary stdout to a file or pipe.")};
+  if (isatty(STDOUT_FILENO)) return awj::compat::unexpected{awj::message("请将二进制 stdout 重定向到文件或管道。", "Redirect binary stdout to a file or pipe.")};
   std::signal(SIGPIPE, SIG_IGN);
 #endif
   while (!bytes.empty()) {
-    if (stop.stop_requested()) return std::unexpected{awj::message("任务已取消。", "Canceled.")};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     const auto count = std::min<std::size_t>(bytes.size(), 65536);
 #ifdef _WIN32
     DWORD written{};
     const auto error = pipe_io(stop, [&] {
       return WriteFile(output, bytes.data(), static_cast<DWORD>(count), &written, nullptr);
     });
-    if (stop.stop_requested()) return std::unexpected{awj::message("任务已取消。", "Canceled.")};
+    if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
     if (error != ERROR_SUCCESS || !written)
-      return std::unexpected{awj::message("写入二进制 stdout 失败。", "Failed to write binary stdout.")};
+      return awj::compat::unexpected{awj::message("写入二进制 stdout 失败。", "Failed to write binary stdout.")};
 #else
     pollfd descriptor{STDOUT_FILENO, POLLOUT, 0};
     auto ready = poll(&descriptor, 1, 50);
     if (!ready || (ready < 0 && errno == EINTR)) continue;
     if (ready < 0 || (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)))
-      return std::unexpected{awj::message("二进制 stdout 管道不可写。", "Binary stdout is not writable.")};
+      return awj::compat::unexpected{awj::message("二进制 stdout 管道不可写。", "Binary stdout is not writable.")};
     const auto written = write(STDOUT_FILENO, bytes.data(), std::min<std::size_t>(count, 4096));
     if (written < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-    if (written <= 0) return std::unexpected{awj::message("写入二进制 stdout 失败。", "Failed to write binary stdout.")};
+    if (written <= 0) return awj::compat::unexpected{awj::message("写入二进制 stdout 失败。", "Failed to write binary stdout.")};
 #endif
     bytes = bytes.subspan(static_cast<std::size_t>(written));
   }
   return 0;
 }
 
-std::expected<std::size_t, std::string> read_stdin_bytes(std::span<std::byte> bytes, std::stop_token stop) {
+awj::compat::expected<std::size_t, std::string> read_stdin_bytes(std::span<std::byte> bytes, awj::compat::stop_token stop) {
 #ifndef _WIN32
-  if (isatty(STDIN_FILENO)) return std::unexpected{awj::message("scRGB stdin 必须来自二进制管道或文件。", "scRGB stdin requires a binary pipe or file.")};
+  if (isatty(STDIN_FILENO)) return awj::compat::unexpected{awj::message("scRGB stdin 必须来自二进制管道或文件。", "scRGB stdin requires a binary pipe or file.")};
   while (!stop.stop_requested()) {
     pollfd descriptor{STDIN_FILENO, POLLIN, 0};
     auto ready = poll(&descriptor, 1, 50);
     if (!ready || (ready < 0 && errno == EINTR)) continue;
-    if (ready < 0) return std::unexpected{awj::message("查询 scRGB stdin 管道失败。", "Could not query the scRGB input pipe.")};
+    if (ready < 0) return awj::compat::unexpected{awj::message("查询 scRGB stdin 管道失败。", "Could not query the scRGB input pipe.")};
     auto count = read(STDIN_FILENO, bytes.data(), std::min<std::size_t>(bytes.size(), 65536));
     if (count < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-    if (count < 0) return std::unexpected{awj::message("读取 scRGB stdin 失败。", "Could not read scRGB stdin.")};
+    if (count < 0) return awj::compat::unexpected{awj::message("读取 scRGB stdin 失败。", "Could not read scRGB stdin.")};
     return static_cast<std::size_t>(count);
   }
 #else
   const auto input = GetStdHandle(STD_INPUT_HANDLE);
-  if (!input || input == INVALID_HANDLE_VALUE) return std::unexpected{awj::message("stdin 句柄无效。", "Invalid stdin handle.")};
+  if (!input || input == INVALID_HANDLE_VALUE) return awj::compat::unexpected{awj::message("stdin 句柄无效。", "Invalid stdin handle.")};
   const auto type = GetFileType(input);
-  if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) return std::unexpected{awj::message("scRGB stdin 必须来自二进制管道或文件。", "scRGB stdin requires a binary pipe or file.")};
+  if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) return awj::compat::unexpected{awj::message("scRGB stdin 必须来自二进制管道或文件。", "scRGB stdin requires a binary pipe or file.")};
   const auto count = static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 65536));
   DWORD received{};
   const auto error = pipe_io(stop, [&] { return ReadFile(input, bytes.data(), count, &received, nullptr); });
-  if (stop.stop_requested()) return std::unexpected{awj::message("任务已取消。", "Canceled.")};
+  if (stop.stop_requested()) return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
   if (error == ERROR_BROKEN_PIPE || error == ERROR_HANDLE_EOF) return 0;
-  if (error != ERROR_SUCCESS) return std::unexpected{awj::message("读取 scRGB stdin 失败。", "Could not read scRGB stdin.")};
+  if (error != ERROR_SUCCESS) return awj::compat::unexpected{awj::message("读取 scRGB stdin 失败。", "Could not read scRGB stdin.")};
   return static_cast<std::size_t>(received);
 #endif
-  return std::unexpected{awj::message("任务已取消。", "Canceled.")};
+  return awj::compat::unexpected{awj::message("任务已取消。", "Canceled.")};
 }
 
-std::expected<awj::ImageDecodeResult, std::string> read_frame(
-    const FrameSpec& spec, std::uint64_t memory_limit_bytes, std::stop_token stop) {
+#endif  // !AWJ_SDK_BUILD
+
+template<class Read>
+awj::compat::expected<awj::ImageDecodeResult, std::string> read_frame(
+    const FrameSpec& spec, std::uint64_t memory_limit_bytes, awj::compat::stop_token stop, Read& read_input) {
   const auto stride = static_cast<std::uint64_t>(spec.width) * 8;
   const auto maximum = std::min<std::uint64_t>(awj::encoding_defaults::effective_max_input_file_bytes(), SIZE_MAX);
   if (!stride || !spec.height || stride > maximum || spec.height > maximum / stride ||
       (memory_limit_bytes && spec.height > memory_limit_bytes / stride))
-    return std::unexpected{awj::message("scRGB stdin 帧超过输入或配置内存上限。", "scRGB frame exceeds the input size or memory limit.")};
+    return awj::compat::unexpected{awj::message("scRGB stdin 帧超过输入或配置内存上限。", "scRGB frame exceeds the input size or memory limit.")};
   awj::ImageDecodeResult decoded;
   decoded.decoder_id = "stdin-scrgb";
   auto& image = decoded.image;
@@ -251,27 +255,31 @@ std::expected<awj::ImageDecodeResult, std::string> read_frame(
   plane.bytes.resize(static_cast<std::size_t>(stride * spec.height));
   std::size_t offset{};
   while (offset < plane.bytes.size()) {
-    auto received = read_stdin_bytes(std::span{plane.bytes}.subspan(offset), stop);
-    if (!received) return std::unexpected{received.error()};
-    if (!*received) return std::unexpected{awj::message("scRGB stdin 数据短于声明的单帧。", "Truncated scRGB frame.")};
+    auto received = read_input(std::span{plane.bytes}.subspan(offset), stop);
+    if (!received) return awj::compat::unexpected{received.error()};
+    if (!*received) return awj::compat::unexpected{awj::message("scRGB stdin 数据短于声明的单帧。", "Truncated scRGB frame.")};
     offset += *received;
   }
   std::byte extra{};
-  auto tail = read_stdin_bytes({&extra, 1}, stop);
-  if (!tail) return std::unexpected{tail.error()};
-  if (*tail) return std::unexpected{awj::message("scRGB stdin 数据长于声明的单帧；多帧请使用 awj-stream。", "Trailing data after the scRGB frame. Use awj-stream for multiple frames.")};
+  auto tail = read_input({&extra, 1}, stop);
+  if (!tail) return awj::compat::unexpected{tail.error()};
+  if (*tail) return awj::compat::unexpected{awj::message("scRGB stdin 数据长于声明的单帧；多帧请使用 awj-stream。", "Trailing data after the scRGB frame. Use awj-stream for multiple frames.")};
   return decoded;
 }
 
-std::expected<int, std::string> run_pipe(const PipeOptions& spec, awj::AppConfig config, std::stop_token stop) {
+// The SDK supplies bounded buffers and a message sink instead of process handles.
+template<class Read, class Write, class Notify>
+awj::compat::expected<int, std::string> run_pipe_io(const PipeOptions& spec, awj::AppConfig config,
+    awj::compat::stop_token stop, Read read_input, Write write_output, Notify notify,
+    std::uint64_t frame_limit = UINT64_MAX) {
   if (config.output_dir.empty() && !spec.raw_output)
-    return std::unexpected{awj::message("--stdin-scrgb 需要 --output 或 --stdout-scrgb。", "--stdin-scrgb requires --output or --stdout-scrgb.")};
+    return awj::compat::unexpected{awj::message("--stdin-scrgb 需要 --output 或 --stdout-scrgb。", "--stdin-scrgb requires --output or --stdout-scrgb.")};
   if (spec.input && config.output_template.find(L"{sha256") != std::wstring::npos && !spec.raw_output && !spec.encoded_output)
-    return std::unexpected{awj::message("内存输入不支持 SHA-256 文件模板。", "Memory input cannot use a file SHA-256 template.")};
-  if (auto frozen = awj::freeze_operation_memory_policy(config); !frozen) return std::unexpected{frozen.error()};
+    return awj::compat::unexpected{awj::message("内存输入不支持 SHA-256 文件模板。", "Memory input cannot use a file SHA-256 template.")};
+  if (auto frozen = awj::freeze_operation_memory_policy(config); !frozen) return awj::compat::unexpected{frozen.error()};
   const awj::encoding_defaults::ScopedMemoryPolicy memory_scope{*config.runtime_memory_policy};
   const auto budget = awj::checked_effective_memory_limit(config);
-  if (!budget) return std::unexpected{budget.error()};
+  if (!budget) return awj::compat::unexpected{budget.error()};
   const auto memory_limit = *budget;
   // Explicit SDR input selects the authored SDR even when the user then
   // promotes it to HDR. For SDR output always prefer the original SDR end.
@@ -283,25 +291,27 @@ std::expected<int, std::string> run_pipe(const PipeOptions& spec, awj::AppConfig
   auto range_hint = awj::ImageDynamicRangeHint::unknown;
   if (!spec.input) {
     auto dims = awj::probe_image_dimensions_for_path(config.input_path, options);
-    if (!dims) return std::unexpected{dims.error()};
+    if (!dims) return awj::compat::unexpected{dims.error()};
+    if (dims->decoded_storage_bytes > frame_limit)
+      return awj::compat::unexpected{awj::message("图像超过单帧预算。", "Image exceeds the frame budget.")};
     range_hint = dims->source_dynamic_range;
     if (memory_limit && dims->height && dims->width > memory_limit / dims->height / (dims->source_has_gain_map ? 48 : 16))
-      return std::unexpected{awj::message("scRGB 图像超过内存上限。", "scRGB image exceeds the memory limit.")};
+      return awj::compat::unexpected{awj::message("scRGB 图像超过内存上限。", "scRGB image exceeds the memory limit.")};
   }
-  auto decoded = spec.input ? read_frame(*spec.input, memory_limit, stop)
+  auto decoded = spec.input ? read_frame(*spec.input, memory_limit, stop, read_input)
                             : awj::decode_image_for_path(config.input_path, options);
-  if (!decoded) return std::unexpected{decoded.error()};
+  if (!decoded) return awj::compat::unexpected{decoded.error()};
   auto& image = decoded->image;
   const auto input_bytes = image.planes[0].read_bytes().size();
   const auto resources = awj::plan_resources({.automatic_thread_budget = std::max(1, config.max_jobs),
       .file_count = 1, .memory_limit_bytes = memory_limit, .estimated_bytes_per_file = input_bytes});
   if (spec.input || spec.raw_output) {
     auto signal = awj::hdr::has_explicit_hdr_signal(image);
-    if (!signal) return std::unexpected{signal.error()};
+    if (!signal) return awj::compat::unexpected{signal.error()};
     const auto tc = image.source_info ? image.source_info->transfer_characteristics.value_or(2) : 2;
     const bool known = !spec.input && (range_hint != awj::ImageDynamicRangeHint::unknown || *signal || (tc != 0 && tc != 2) ||
         (image.source_info && image.source_info->source_has_gain_map) ||
-        std::ranges::any_of(image.metadata, [](const auto& m){ return m.kind == awj::MetadataKind::icc; }));
+        awj::compat::ranges::any_of(image.metadata, [](const auto& m){ return m.kind == awj::MetadataKind::icc; }));
     const bool input_hdr = spec.input_hdr ? *spec.input_hdr : known ? *signal : primary_display_hdr().value_or(false);
     const bool output_hdr = spec.output_hdr.value_or(input_hdr);
     const bool linear_input = image.sample_representation == awj::SampleRepresentation::ieee_half_float;
@@ -310,11 +320,11 @@ std::expected<int, std::string> run_pipe(const PipeOptions& spec, awj::AppConfig
     // Account for the input, intermediate rendition and final FP16 frame.
     if (memory_limit && spec.raw_output && physical_hdr && !output_hdr && image.height &&
         image.width > memory_limit / image.height / 24)
-      return std::unexpected{awj::message("scRGB 色调映射超过内存上限。", "Tone mapping exceeds the scRGB memory budget.")};
+      return awj::compat::unexpected{awj::message("scRGB 色调映射超过内存上限。", "Tone mapping exceeds the scRGB memory budget.")};
     if (spec.raw_output || !output_hdr || !input_hdr) {
       auto converted = awj::render_scrgb(image, physical_hdr, output_hdr, !spec.raw_output && !output_hdr, stop, resources);
-      if (!converted) return std::unexpected{converted.error()};
-      if (spec.raw_output) return write_binary(converted->planes[0].read_bytes(), stop);
+      if (!converted) return awj::compat::unexpected{converted.error()};
+      if (spec.raw_output) return write_output(converted->planes[0].read_bytes(), stop);
       image = std::move(*converted);
     }
   }
@@ -327,17 +337,24 @@ std::expected<int, std::string> run_pipe(const PipeOptions& spec, awj::AppConfig
   awj::FileLogger logger{{}, false};
   awj::NativeBackend backend{config, logger, resources};
   auto encoded = backend.encode_memory(std::move(*decoded), stop);
-  if (!encoded) return std::unexpected{encoded.error()};
-  if (spec.encoded_output) return write_binary(encoded->encoded.bytes, stop);
+  if (!encoded) return awj::compat::unexpected{encoded.error()};
+  if (spec.encoded_output) return write_output(encoded->encoded.bytes, stop);
   std::mt19937_64 random{static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
-  const auto source = awj::make_image_file(0, config.input_path, {}, input_bytes, random, std::format(L"{:016x}", hash));
+  const auto source = awj::make_image_file(0, config.input_path, {}, input_bytes, random, awj::compat::format(L"{:016x}", hash));
   auto output = awj::resolve_collision_output_path(awj::output_path_for(config, source), config.collision_mode, nullptr, awj::output_extension_for(config));
-  if (!output) return std::unexpected{output.error()};
+  if (!output) return awj::compat::unexpected{output.error()};
   std::error_code error;
   if (config.collision_mode == awj::CollisionMode::skip && std::filesystem::exists(*output, error) && !error) return 0;
   auto written = awj::native_backend_detail::write_output_bytes(*output, encoded->encoded.bytes,
       config.collision_mode == awj::CollisionMode::overwrite, stop);
-  if (!written) return std::unexpected{written.error()};
-  awj::write_cli_line("[OK] " + awj::display_path_for_user(*output));
+  if (!written) return awj::compat::unexpected{written.error()};
+  notify("[OK] " + awj::display_path_for_user(*output));
   return 0;
 }
+
+#ifndef AWJ_SDK_BUILD
+awj::compat::expected<int, std::string> run_pipe(const PipeOptions& spec, awj::AppConfig config, awj::compat::stop_token stop) {
+  return run_pipe_io(spec, std::move(config), stop, read_stdin_bytes, write_binary,
+                     [](const std::string& text) { awj::write_cli_line(text); });
+}
+#endif

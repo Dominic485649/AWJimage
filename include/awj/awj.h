@@ -76,9 +76,18 @@ typedef uint32_t awj_pixel_format;
 #define AWJ_CAP_FFMPEG (UINT64_C(1) << 5)
 #define AWJ_CAP_ENCODED_IMAGES (UINT64_C(1) << 6)
 
+#define AWJ_CAP_CONVERSION_OPTIONS (UINT64_C(1) << 7)
+#define AWJ_CAP_FILE_PIPELINE (UINT64_C(1) << 8)
+#define AWJ_CAP_JPEG_INPUT (UINT64_C(1) << 9)
+
 #define AWJ_INPUT_JPEG_GAIN_MAP 1u
 #define AWJ_INPUT_HEIF 2u
 #define AWJ_INPUT_AVIF 3u
+/* 普通 JPEG 或带 ISO 增益图的 JPEG。传入完整原始字节。 */
+#define AWJ_INPUT_JPEG 4u
+#define AWJ_CONVERT_STILL_ONLY 1u
+#define AWJ_RESULT_JPEG_RECONSTRUCTION 1u
+#define AWJ_RESULT_VISUAL_QUALITY_MISSED 2u
 
 /* data 是分配区起点；offset 是第一行位置。负 stride 的首行可位于分配区末端。
  * size 覆盖所有被访问的字节；SDK 不读取 padding。CPU 样本采用小端存储。
@@ -150,6 +159,23 @@ typedef struct awj_encode_options {
   uint32_t reserved;
 } awj_encode_options;
 
+/* 1.5.2。argv 为独立 UTF-8 参数，不含程序名，调用期间借用，不经 shell。
+ * 空参数使用 CLI 的格式默认值。max_output_bytes=0 使用 context 预算。
+ * message 可在工作线程上调用，文本只在回调期间有效，回调不得抛异常。 */
+typedef void (AWJ_CALL *awj_message_callback)(void* user, const char* text);
+typedef struct awj_conversion_options {
+  uint32_t struct_size;
+  uint32_t abi_version;
+  uint32_t argc;
+  uint32_t copy_policy;
+  const char* const* argv;
+  uint64_t max_output_bytes;
+  uint32_t flags;
+  uint32_t reserved;
+  awj_message_callback message;
+  void* user;
+} awj_conversion_options;
+
 typedef struct awj_diagnostics {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -211,11 +237,27 @@ AWJ_API awj_status AWJ_CALL awj_frame_row(const awj_frame* frame, uint32_t plane
 /* 同步处理；输入不会写入/释放。每个结果由库拥有，以 result_release 释放。 */
 AWJ_API awj_status AWJ_CALL awj_encode(awj_context* context, const awj_frame* frame,
                                      const awj_encode_options* options, awj_result** output);
-/* 同步处理完整 ISO 增益图 JPEG、静态 HEIF 或 AVIF。输入只借用至返回，
+/* 同步处理完整 JPEG（含 ISO 增益图）、HEIF 主图或 AVIF。输入只借用至返回，
  * HDR/SDR 的保留策略由目标格式决定，结果仍由 awj_result_release 释放。 */
 AWJ_API awj_status AWJ_CALL awj_transcode_image(awj_context* context, uint32_t input_format,
     const uint8_t* data, uint64_t size, uint32_t assume_untagged_srgb,
     const awj_encode_options* options, awj_result** output);
+/* 以下三个转换接口只接受内存转换参数，不读取路径或预设，不写文件。
+ * validate 仅验证与输入内容无关的选项。STILL_ONLY 选择 AVIF 静态主图。 */
+AWJ_API void AWJ_CALL awj_conversion_options_init(awj_conversion_options* options);
+AWJ_API awj_status AWJ_CALL awj_validate_conversion(awj_context* context,
+    const awj_conversion_options* options);
+AWJ_API awj_status AWJ_CALL awj_encode_ex(awj_context* context, const awj_frame* frame,
+    const awj_conversion_options* options, awj_result** output);
+AWJ_API awj_status AWJ_CALL awj_transcode_image_ex(awj_context* context, uint32_t input_format,
+    const uint8_t* data, uint64_t size, uint32_t assume_untagged_srgb,
+    const awj_conversion_options* options, awj_result** output);
+/* 完整 CLI 文件/目录和查询入口。仅传入可信参数，可覆盖或移入回收站。
+ * --stdin-scrgb 通过 input/size 传入，二进制输出和查询文本用 result 返回。
+ * 文件任务成功时返回空结果，详情经 message 通知。 */
+AWJ_API awj_status AWJ_CALL awj_run_cli(awj_context* context,
+    const awj_conversion_options* options, const uint8_t* input, uint64_t size, awj_result** output);
+AWJ_API uint32_t AWJ_CALL awj_result_flags(const awj_result* result);
 AWJ_API void AWJ_CALL awj_result_release(awj_result* result);
 AWJ_API const uint8_t* AWJ_CALL awj_result_data(const awj_result* result);
 AWJ_API uint64_t AWJ_CALL awj_result_size(const awj_result* result);

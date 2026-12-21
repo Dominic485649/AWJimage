@@ -64,15 +64,23 @@ std::optional<Language> parse_language(std::wstring_view s) {
   return std::nullopt;
 }
 inline std::atomic<bool> cli_chinese{system_chinese()};
+// SDK calls can choose a language independently of the host and other concurrent calls.
+inline thread_local std::optional<bool> message_language{};
+struct ScopedMessageLanguage {
+  std::optional<bool> previous;
+  explicit ScopedMessageLanguage(std::optional<bool> value) : previous(std::exchange(message_language, value)) {}
+  ~ScopedMessageLanguage() { message_language = previous; }
+};
+bool use_chinese() noexcept { return message_language.value_or(cli_chinese.load()); }
 inline bool cli_binary_output = false;
 inline bool cli_worker_output = false;
 
 const char* message(const char* zh, const char* en) noexcept {
-  return cli_chinese ? zh : en;
+  return use_chinese() ? zh : en;
 }
 template<class... Args>
 std::string message_format(awj::compat::format_string<Args...> zh, awj::compat::format_string<Args...> en, Args&&... args) {
-  return awj::compat::format(cli_chinese ? zh : en, std::forward<Args>(args)...);
+  return awj::compat::format(use_chinese() ? zh : en, std::forward<Args>(args)...);
 }
 
 enum class OutputFormat { png, avif, webp, jxl, jpg };

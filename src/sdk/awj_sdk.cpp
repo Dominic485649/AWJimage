@@ -271,7 +271,8 @@ static bool valid_encode_options(const awj_encode_options* options) {
       options->speed >= 0 && options->speed <= 10 && options->lossless <= 1 && options->visual_quality <= 1 &&
       options->codec >= AWJ_CODEC_AVIF && options->codec <= AWJ_CODEC_PNG &&
       (options->bit_depth == 0 || options->bit_depth == 8 || options->bit_depth == 10 ||
-       options->bit_depth == 12 || options->bit_depth == 16);
+       options->bit_depth == 12 || (options->codec == AWJ_CODEC_JXL && options->bit_depth == 14) ||
+       options->bit_depth == 16);
 }
 
 awj_status AWJ_CALL awj_encode(awj_context* context, const awj_frame* frame,
@@ -300,7 +301,7 @@ awj_status AWJ_CALL awj_transcode_image(awj_context* context, uint32_t input_for
     if (!output) return awj_sdk::fail(AWJ_INVALID_ARGUMENT, "缺少编码输出。");
     *output = nullptr;
     if (!context || !data || !size || size > SIZE_MAX || !valid_encode_options(options) ||
-        assume_untagged_srgb > 1 || (input_format < AWJ_INPUT_JPEG_GAIN_MAP || input_format > AWJ_INPUT_AVIF))
+        assume_untagged_srgb > 1 || (input_format < AWJ_INPUT_JPEG_GAIN_MAP || input_format > AWJ_INPUT_JPEG))
       return awj_sdk::fail(AWJ_INVALID_ARGUMENT, "原始图片、编码选项或 ABI 无效。");
     if (context->stop.stop_requested()) return awj_sdk::fail(AWJ_CANCELLED, "context 已取消。");
     auto result = std::make_unique<awj_result>();
@@ -312,6 +313,67 @@ awj_status AWJ_CALL awj_transcode_image(awj_context* context, uint32_t input_for
     return AWJ_OK;
   });
 }
+
+void AWJ_CALL awj_conversion_options_init(awj_conversion_options* options) {
+  if (!options) return;
+  *options = {};
+  options->struct_size = sizeof(*options);
+  options->abi_version = AWJ_ABI_VERSION;
+}
+
+static awj_status run_conversion(awj_context* context, awj_sdk::Operation operation,
+    const awj_conversion_options* options, const awj_frame* frame, uint32_t format,
+    const uint8_t* data, uint64_t size, uint32_t assume_srgb, awj_result** output) {
+  using awj_sdk::Operation;
+  return awj_sdk::boundary([&] {
+    if (output) *output = nullptr;
+    if (!context || (!output && operation != Operation::validate) || !awj_sdk::valid_header(options) ||
+        options->reserved || (options->flags & ~AWJ_CONVERT_STILL_ONLY) ||
+        options->copy_policy > AWJ_COPY_REQUIRE_BORROWED || (options->argc && !options->argv) ||
+        (operation == Operation::frame && !frame) || (size && !data) || size > SIZE_MAX ||
+        (operation == Operation::cli && (options->flags || options->copy_policy)) ||
+        (operation == Operation::image && (!size || assume_srgb > 1 ||
+            format < AWJ_INPUT_JPEG_GAIN_MAP || format > AWJ_INPUT_JPEG)))
+      return awj_sdk::fail(AWJ_INVALID_ARGUMENT, "转换参数、输入或 ABI 无效。");
+    if (context->stop.stop_requested()) return awj_sdk::fail(AWJ_CANCELLED, "context 已取消。");
+    if (frame) {
+      const auto status = awj_sdk::validate(context->options, frame->desc);
+      if (status != AWJ_OK) return status;
+    }
+#if AWJ_SDK_NATIVE_CODECS
+    auto result = std::make_unique<awj_result>();
+    if (frame) result->diagnostics = frame->diagnostics;
+    const auto status = awj_sdk::convert(*context, operation, *options, frame, format, data, size,
+                                         assume_srgb != 0, *result);
+    if (context->stop.stop_requested()) return awj_sdk::fail(AWJ_CANCELLED, "转换已取消。");
+    if (status != AWJ_OK) return status;
+    if (result->bytes.size() > context->options.memory_budget_bytes ||
+        (options->max_output_bytes && result->bytes.size() > options->max_output_bytes))
+      return awj_sdk::fail(AWJ_LIMIT_EXCEEDED, "结果超过输出字节上限。");
+    if (output) *output = result.release();
+    return AWJ_OK;
+#else
+    return awj_sdk::fail(AWJ_UNSUPPORTED, "此 SDK 未构建原生编码器。");
+#endif
+  });
+}
+
+awj_status AWJ_CALL awj_validate_conversion(awj_context* context, const awj_conversion_options* options) {
+  return run_conversion(context, awj_sdk::Operation::validate, options, nullptr, 0, nullptr, 0, 0, nullptr);
+}
+awj_status AWJ_CALL awj_encode_ex(awj_context* context, const awj_frame* frame,
+    const awj_conversion_options* options, awj_result** output) {
+  return run_conversion(context, awj_sdk::Operation::frame, options, frame, 0, nullptr, 0, 0, output);
+}
+awj_status AWJ_CALL awj_transcode_image_ex(awj_context* context, uint32_t format, const uint8_t* data,
+    uint64_t size, uint32_t assume_srgb, const awj_conversion_options* options, awj_result** output) {
+  return run_conversion(context, awj_sdk::Operation::image, options, nullptr, format, data, size, assume_srgb, output);
+}
+awj_status AWJ_CALL awj_run_cli(awj_context* context, const awj_conversion_options* options,
+    const uint8_t* input, uint64_t size, awj_result** output) {
+  return run_conversion(context, awj_sdk::Operation::cli, options, nullptr, 0, input, size, 0, output);
+}
+uint32_t AWJ_CALL awj_result_flags(const awj_result* result) { return result ? result->flags : 0; }
 
 void AWJ_CALL awj_result_release(awj_result* result) { delete result; }
 const uint8_t* AWJ_CALL awj_result_data(const awj_result* result) { return result ? reinterpret_cast<const uint8_t*>(result->bytes.data()) : nullptr; }

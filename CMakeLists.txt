@@ -933,14 +933,8 @@ target_sources(awj_shared PUBLIC
         src/codecs/avif_registry.ixx
 )
 
-if(AWJ_BUILD_APPLICATION)
-    target_sources(awj_shared PUBLIC FILE_SET awj_shared_modules TYPE CXX_MODULES FILES
-        src/app/preset.ixx src/app/batch_protocol.ixx)
-elseif(WIN32 AND BUILD_TESTING AND AWJ_BUILD_SDK)
-    # 内存 CLI 回归复用预设查询；HMOS/Linux SDK 没有此 importer。
-    target_sources(awj_shared PUBLIC FILE_SET awj_shared_modules TYPE CXX_MODULES FILES
-        src/app/preset.ixx)
-endif()
+target_sources(awj_shared PUBLIC FILE_SET awj_shared_modules TYPE CXX_MODULES FILES
+    src/app/preset.ixx src/app/batch_protocol.ixx)
 
 add_library(awj_base STATIC)
 avif_enable_common_options(awj_base)
@@ -1118,7 +1112,7 @@ target_sources(awj_native_backend
             src/core/image_memory_plan.ixx
             src/backends/native_backend.ixx)
 
-if(AWJ_BUILD_APPLICATION)
+if(AWJ_BUILD_APPLICATION OR AWJ_BUILD_SDK)
 add_library(awj_pipeline STATIC)
 avif_enable_common_options(awj_pipeline)
 target_link_libraries(awj_pipeline PUBLIC

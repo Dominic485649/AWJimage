@@ -1053,8 +1053,8 @@ awj::compat::expected<PresetCatalog, std::string> list_user_presets(bool migrate
   return catalog;
 }
 
-awj::compat::expected<UserPreset, std::string> find_user_preset(std::string_view name) {
-  auto catalog = list_user_presets();
+awj::compat::expected<UserPreset, std::string> find_user_preset(std::string_view name, bool migrate = true) {
+  auto catalog = list_user_presets(migrate);
   if (!catalog) return awj::compat::unexpected{catalog.error()};
   const auto key = preset_detail::upper_ascii(std::string{name});
   const auto it = awj::compat::ranges::find_if(catalog->presets, [&](const auto& preset) {
@@ -1095,7 +1095,7 @@ awj::compat::expected<ParseResult, std::string> parse_cli_layer(
 }  // namespace preset_detail
 
 awj::compat::expected<ParseResult, std::string> parse_arguments_with_user_preset(
-    const std::vector<std::wstring>& args) {
+    const std::vector<std::wstring>& args, bool migrate = true) {
   // 第一遍只识别选项和预设入口，不用尚未加载的默认值做最终互斥校验。
   auto parsed = parse_arguments_impl(args, default_app_config(), false, {.finalize = false});
   if (!parsed || parsed->should_exit) return parsed;
@@ -1103,9 +1103,9 @@ awj::compat::expected<ParseResult, std::string> parse_arguments_with_user_preset
   if (parsed->preset_name && parsed->preset_file)
     return awj::compat::unexpected{awj::message("--preset 与 --preset-file 不能同时使用。", "--preset and --preset-file are mutually exclusive.")};
   auto preset = parsed->preset_file
-                    ? load_user_preset_file(*parsed->preset_file)
+                    ? load_user_preset_file(*parsed->preset_file, migrate)
                     : find_user_preset(
-                          preset_detail::utf8_from_wide_for_preset(*parsed->preset_name));
+                          preset_detail::utf8_from_wide_for_preset(*parsed->preset_name), migrate);
   if (!preset) return awj::compat::unexpected{preset.error()};
   auto low = preset_detail::parse_cli_layer(preset->cli_args_low_priority,
                                            "cli_args_low_priority", default_app_config());

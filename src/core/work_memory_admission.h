@@ -8,7 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
-#include <stop_token>
+#include "../compat/stoppable_wait.h"
 
 namespace awj {
 
@@ -36,9 +36,9 @@ class WorkMemoryAdmission {
     }
   }
 
-  std::optional<Ticket> acquire(std::stop_token stop) {
+  std::optional<Ticket> acquire(awj::compat::stop_token stop) {
     std::unique_lock lock{mutex_};
-    cv_.wait(lock, stop, [&] {
+    awj::compat::stoppable_wait(cv_, lock, stop, [&] {
       return pending_.empty() || !limit_ ||
              pending_.begin()->first <= limit_ - reserved_;
     });

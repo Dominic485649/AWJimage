@@ -18,6 +18,12 @@ import awj.gain_map;
 import awj.heif_codec;
 import awj.image_memory_plan;
 import awj.large_image_plan;
+import awj.jpeg_codec;
+#if AWJ_HAS_JPEGLI
+import awj.jpegli_codec;
+#endif
+import awj.jxl_codec;
+#include "native_config.h"
 
 namespace awj_sdk {
 namespace {
@@ -171,15 +177,16 @@ awj::AppConfig make_config(const awj_context& context, const awj_encode_options&
 }
 
 template<class Encode>
-awj_status encode_with_backend(awj_context& context, const awj::AppConfig& config, awj_result& output, Encode encode) {
+awj_status encode_with_backend(awj::compat::stop_token operation_stop, const awj::AppConfig& config, awj_result& output, Encode encode) {
   awj::ResourcePlan resources{.file_parallelism = 1,
       .encoder_threads_per_file = config.max_jobs, .global_thread_budget = config.max_jobs,
       .memory_limit_bytes = config.memory_limit_bytes, .memory_file_parallelism = 1};
   // 禁用的 logger 构造函数会在任何路径/文件操作之前返回。
   awj::FileLogger no_file_logger{{}, false};
   awj::NativeBackend backend{config, no_file_logger, resources};
-  auto encoded = encode(backend, context.stop.get_token());
-  if (!encoded) return fail(context.stop.stop_requested() ? AWJ_CANCELLED : AWJ_UNSUPPORTED, encoded.error());
+  auto encoded = encode(backend, operation_stop);
+  if (!encoded) return fail(operation_stop.stop_requested() ? AWJ_CANCELLED : AWJ_UNSUPPORTED, encoded.error());
+  if (!encoded->visual_quality_target_met) output.flags |= AWJ_RESULT_VISUAL_QUALITY_MISSED;
   output.bytes = std::move(encoded->encoded.bytes);
   // 第三方编码器可能内部转换/暂存；不能把不可观测的工作缓冲宣称为零复制。
   output.diagnostics.encoder_internal_copies_known = 0;
@@ -187,21 +194,23 @@ awj_status encode_with_backend(awj_context& context, const awj::AppConfig& confi
   return AWJ_OK;
 }
 
-awj_status encode_decoded(awj_context& context, awj::ImageDecodeResult decoded,
+awj_status encode_decoded(awj::compat::stop_token operation_stop, awj::ImageDecodeResult decoded,
                           const awj::AppConfig& config, awj_result& output) {
-  return encode_with_backend(context, config, output, [&](const awj::NativeBackend& backend, auto stop) {
+  return encode_with_backend(operation_stop, config, output, [&](const awj::NativeBackend& backend, auto stop) {
     return backend.encode_memory(std::move(decoded), stop);
   });
 }
 
 }
 
-uint64_t native_capabilities() noexcept { return AWJ_CAP_NATIVE_CODECS | AWJ_CAP_ENCODED_IMAGES; }
-awj_status native_encode(awj_context& context, const awj_frame& frame,
-                         const awj_encode_options& options, awj_result& output) {
-  // Public SDK contracts are independent of any Studio/caller thread scope.
-  const awj::encoding_defaults::MemoryPolicy sdk_policy{context.options.memory_budget_bytes, false, false};
-  const awj::encoding_defaults::ScopedMemoryPolicy memory_scope{sdk_policy};
+uint64_t native_capabilities() noexcept {
+  return AWJ_CAP_NATIVE_CODECS | AWJ_CAP_ENCODED_IMAGES | AWJ_CAP_CONVERSION_OPTIONS |
+         AWJ_CAP_FILE_PIPELINE | AWJ_CAP_JPEG_INPUT;
+}
+
+awj_status encode_frame(awj_context& context, const awj_frame& frame, const awj_encode_options& options,
+                        const awj::AppConfig& config, awj_result& output, awj::compat::stop_token stop) {
+  const awj::encoding_defaults::ScopedMemoryPolicy memory_scope{*config.runtime_memory_policy};
   if (options.lossless && options.codec == AWJ_CODEC_JPG)
     return fail(AWJ_UNSUPPORTED, "JPEGli 不提供像素无损编码，不能把 quality=100 当作无损。");
   if (options.copy_policy == AWJ_COPY_REQUIRE_BORROWED &&
@@ -210,6 +219,16 @@ awj_status native_encode(awj_context& context, const awj_frame& frame,
   uint64_t pixels{}, workspace{};
   if (!multiply(frame.desc.width, frame.desc.height, pixels) || !multiply(pixels, 96, workspace))
     return fail(AWJ_LIMIT_EXCEEDED, "编码工作集估算溢出。");
+  if (workspace > context.options.memory_budget_bytes)
+    return fail(AWJ_BUSY, "context 的编码工作集预算不足。");
+  if (const auto geometry = awj::plan_image_geometry(frame.desc.width, frame.desc.height, config)) {
+    uint64_t target{};
+    if (!multiply(geometry->canvas_width, geometry->canvas_height, target) ||
+        !multiply(std::max(pixels, target), 96, workspace) || workspace > config.memory_limit_bytes)
+      return fail(AWJ_LIMIT_EXCEEDED, "输入或缩放后的编码工作集超过预算。");
+  } else {
+    return fail(AWJ_INVALID_ARGUMENT, geometry.error());
+  }
   Admission admission{context, workspace};
   if (!admission.acquired()) return fail(AWJ_BUSY, "context 的并行编码工作集预算已用尽。");
   awj::ImageDecodeResult decoded;
@@ -224,35 +243,41 @@ awj_status native_encode(awj_context& context, const awj_frame& frame,
     const awj::PixelConversionRequest request{.format = awj::PixelFormat::rgba,
         .bit_depth = desc.bit_depth > 8 ? 16 : 8, .matrix_coefficients = 0,
         .color_range = 1, .preserve_alpha = desc.color.alpha != AWJ_ALPHA_NONE};
-    auto normalized = awj::convert_image_pixels(decoded.image, request, context.stop.get_token());
+    auto normalized = awj::convert_image_pixels(decoded.image, request, stop);
     if (!normalized) return fail(AWJ_UNSUPPORTED, normalized.error());
     normalized->source_info->chroma_location.reset();
     for (const auto& plane : normalized->planes) output.diagnostics.conversion_bytes += plane.read_bytes().size();
     decoded.image = std::move(*normalized);
   }
   decoded.decoder_id = "external-frame";
-  return encode_decoded(context, std::move(decoded), make_config(context, options), output);
+  return encode_decoded(stop, std::move(decoded), config, output);
 }
 
-awj_status native_transcode_image(awj_context& context, uint32_t format, const uint8_t* data,
-    uint64_t size, bool assume_srgb, const awj_encode_options& options, awj_result& output) {
+awj_status native_encode(awj_context& context, const awj_frame& frame,
+                         const awj_encode_options& options, awj_result& output) {
+  return encode_frame(context, frame, options, make_config(context, options), output, context.stop.get_token());
+}
+
+awj_status transcode_bytes(awj_context& context, uint32_t format, const uint8_t* data,
+    uint64_t size, bool assume_srgb, const awj_encode_options& options, const awj::AppConfig& config,
+    bool still_only, awj_result& output, awj::compat::stop_token stop) {
   if (options.copy_policy == AWJ_COPY_REQUIRE_BORROWED)
     return fail(AWJ_COPY_REQUIRED, "压缩图片需解码为像素，不能按零复制帧处理。");
   if (options.lossless && options.codec == AWJ_CODEC_JPG)
     return fail(AWJ_UNSUPPORTED, "JPEGli 不提供像素无损编码。");
-  const auto config = make_config(context, options);
   const awj::encoding_defaults::ScopedMemoryPolicy memory_scope{*config.runtime_memory_policy};
-  const auto budget = context.options.memory_budget_bytes;
+  const auto budget = config.memory_limit_bytes;
   if (size >= budget || size > awj::encoding_defaults::effective_max_input_file_bytes())
     return fail(AWJ_LIMIT_EXCEEDED, "图片输入超过解码字节预算。");
-  const auto bytes = std::as_bytes(std::span{data, static_cast<size_t>(size)});
-  const auto stop = context.stop.get_token();
+  auto bytes = std::as_bytes(std::span{data, static_cast<size_t>(size)});
   const bool avif = format == AWJ_INPUT_AVIF;
   const bool heif = format == AWJ_INPUT_HEIF;
-  const bool preserve_animation = avif &&
+  const bool preserve_animation = avif && !still_only &&
       (config.output_format == awj::OutputFormat::avif || config.output_format == awj::OutputFormat::webp);
   const awj::HeifImageDecoder heif_decoder{config.max_jobs, stop};
   awj::ImageDimensions shape{};
+  bool ordinary_jpeg = false;
+  bool has_mpf = false;
   if (heif || avif) {
     auto dimensions = heif ? heif_decoder.probe_memory_dimensions(bytes, "HEIF")
                            : awj::probe_avif_memory_dimensions(bytes);
@@ -261,8 +286,27 @@ awj_status native_transcode_image(awj_context& context, uint32_t format, const u
   } else {
     auto dimensions = awj::probe_jpeg_gain_map_dimensions(bytes, stop);
     if (!dimensions) return fail(stop.stop_requested() ? AWJ_CANCELLED : AWJ_UNSUPPORTED, dimensions.error());
-    if (!*dimensions) return fail(AWJ_UNSUPPORTED, "JPEG 未包含可解码的 ISO 21496-1 增益图。");
-    shape = **dimensions;
+    if (*dimensions) {
+      shape = **dimensions;
+    } else {
+      if (format != AWJ_INPUT_JPEG)
+        return fail(AWJ_UNSUPPORTED, "JPEG 未包含可解码的 ISO 21496-1 增益图。");
+      const auto source = awj::native_backend_detail::inspect_jpeg_bitstream_source(bytes);
+      if (!source.width || !source.height) return fail(AWJ_UNSUPPORTED, "无法读取 JPEG 帧尺寸。");
+      shape.width = static_cast<uint32_t>(source.width);
+      shape.height = static_cast<uint32_t>(source.height);
+      shape.pixel_count = uint64_t{shape.width} * shape.height;
+      shape.source_bit_depth = source.bit_depth.value_or(8);
+      shape.decoded_storage_bytes = shape.pixel_count * (shape.source_bit_depth > 8 ? 8 : 4);
+      ordinary_jpeg = true;
+      has_mpf = source.has_mpf;
+      if (still_only) {
+        size_t primary_end{};
+        awj::gain_map_detail::jpeg_gain_map_markers(bytes, &primary_end);
+        if (!primary_end) return fail(AWJ_UNSUPPORTED, "JPEG 主图不完整。");
+        bytes = bytes.first(primary_end);
+      }
+    }
   }
   if (shape.decoded_storage_bytes > context.options.max_frame_bytes)
     return fail(AWJ_LIMIT_EXCEEDED, "图片解码尺寸超过帧存储预算。");
@@ -280,21 +324,53 @@ awj_status native_transcode_image(awj_context& context, uint32_t format, const u
       return fail(needed ? AWJ_LIMIT_EXCEEDED : AWJ_UNSUPPORTED, animation.error());
     }
     if (*animation) {
-      return encode_with_backend(context, config, output, [&](const awj::NativeBackend& backend, auto token) {
+      return encode_with_backend(stop, config, output, [&](const awj::NativeBackend& backend, auto token) {
         return backend.encode_animation_memory(std::move(*animation), size, token);
       });
     }
   }
 
   const auto mode = awj::gain_map_mode_for_output(config.output_format, config.gain_map);
-  if (format == AWJ_INPUT_JPEG_GAIN_MAP) {
+  if (ordinary_jpeg) {
+    // Match the file backend's eligibility checks. ISO gain maps never bypass decoding.
+    if (awj::native_backend_detail::jxl_jpeg_bitstream_transcode_allowed(config, "memory.jpg") &&
+        !awj::limited_dimensions(shape.width, shape.height, config) &&
+        !has_mpf) {
+      const awj::ResourcePlan resources{.file_parallelism = 1, .encoder_threads_per_file = config.max_jobs,
+          .global_thread_budget = config.max_jobs, .memory_limit_bytes = budget, .memory_file_parallelism = 1};
+      auto settings = awj::native_backend_detail::settings_from_config(config, resources);
+      settings.jxl_jpeg_lossless_candidate = true;
+      awj::native_backend_detail::populate_jxl_jpeg_bitstream_source_diagnostics(settings, bytes, config);
+      auto encoded = awj::JXLImageEncoder{}.encode_jpeg_bitstream(bytes, settings, stop);
+      if (encoded) {
+        output.bytes = std::move(encoded->encoded.bytes);
+        output.flags |= AWJ_RESULT_JPEG_RECONSTRUCTION;
+        output.diagnostics.conversion_bytes_known = 0;
+        return AWJ_OK;
+      }
+      if (stop.stop_requested()) return fail(AWJ_CANCELLED, encoded.error());
+    }
+    const awj::DecodeOptions decode_options{.native_pixels = true, .gain_map_mode = mode, .stop_token = stop};
+#if AWJ_HAS_JPEGLI
+    auto decoded = awj::JpegliImageDecoder{}.decode_memory(bytes, "JPEG", decode_options);
+    if (!decoded && !stop.stop_requested())
+      decoded = awj::JpegImageDecoder{}.decode_memory(bytes, "JPEG", decode_options);
+#else
+    auto decoded = awj::JpegImageDecoder{}.decode_memory(bytes, "JPEG", decode_options);
+#endif
+    if (!decoded) return fail(stop.stop_requested() ? AWJ_CANCELLED : AWJ_UNSUPPORTED, decoded.error());
+    if (decoded->image.width != shape.width || decoded->image.height != shape.height)
+      return fail(AWJ_UNSUPPORTED, "JPEG 解码尺寸与帧头不一致。");
+    return encode_decoded(stop, std::move(*decoded), config, output);
+  }
+  if (format == AWJ_INPUT_JPEG_GAIN_MAP || format == AWJ_INPUT_JPEG) {
     auto decoded = awj::decode_jpeg_gain_map(bytes, stop, config.max_jobs, mode);
     if (!decoded) return fail(stop.stop_requested() ? AWJ_CANCELLED : AWJ_UNSUPPORTED, decoded.error());
     if (!*decoded) return fail(AWJ_UNSUPPORTED, "JPEG 增益图无法确认。");
-    return encode_decoded(context, std::move(**decoded), config, output);
+    return encode_decoded(stop, std::move(**decoded), config, output);
   }
 
-  const awj::DecodeOptions decode_options{.gain_map_mode = mode, .stop_token = stop};
+  const awj::DecodeOptions decode_options{.copy_metadata_payloads = true, .gain_map_mode = mode, .stop_token = stop};
   auto decoded = heif ? heif_decoder.decode_memory(bytes, "HEIF", decode_options)
                       : awj::make_avif_image_decoder(config.max_jobs)->decode_memory(bytes, "AVIF", decode_options);
   if (!decoded) return fail(stop.stop_requested() ? AWJ_CANCELLED : AWJ_UNSUPPORTED, decoded.error());
@@ -316,6 +392,12 @@ awj_status native_transcode_image(awj_context& context, uint32_t format, const u
       source->color_range = 1;
     }
   }
-  return encode_decoded(context, std::move(*decoded), config, output);
+  return encode_decoded(stop, std::move(*decoded), config, output);
+}
+
+awj_status native_transcode_image(awj_context& context, uint32_t format, const uint8_t* data,
+    uint64_t size, bool assume_srgb, const awj_encode_options& options, awj_result& output) {
+  return transcode_bytes(context, format, data, size, assume_srgb, options, make_config(context, options),
+                         false, output, context.stop.get_token());
 }
 }
