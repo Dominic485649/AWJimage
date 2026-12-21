@@ -1294,6 +1294,8 @@ class PngImageEncoder final : public ImageEncoder {
         auto normalized = settings;
         normalized.bit_depth = *depth;
         normalized.tone_map_to_sdr_pixels = false;
+        settings.release_pixels(image);
+        if (settings.consumable == &image) normalized.consumable = &*converted;
         auto encoded = encode(*converted, normalized, stop_token);
         // PNG compression may be lossless while the requested precision change is not.
         if (encoded && *depth < image.bit_depth) encoded->lossless = false;
@@ -1380,6 +1382,7 @@ class PngImageEncoder final : public ImageEncoder {
       if (stop_token.stop_requested()) {
         return awj::compat::unexpected{"任务已取消。"};
       }
+      settings.release_pixels(image);
       if (!png_detail::write_end(png.get())) {
         return awj::compat::unexpected{"PNG 编码失败。"};
       }

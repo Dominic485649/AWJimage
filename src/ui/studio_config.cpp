@@ -236,6 +236,7 @@ awj::compat::expected<void, std::string> write_studio_config_file(
     add_string(menu_config_key(prefix, "bit_depth_text"), value.bit_depth_text, fallback.bit_depth_text);
     add_string(menu_config_key(prefix, "speed_text"), value.speed_text, fallback.speed_text);
     add_string(menu_config_key(prefix, "threads_text"), value.threads_text, fallback.threads_text);
+    add_int(menu_config_key(prefix, "disk_spill_index"), value.disk_spill_index, fallback.disk_spill_index);
     add_string(menu_config_key(prefix, "memory_limit_text"), value.memory_limit_text, fallback.memory_limit_text);
     add_int(menu_config_key(prefix, "avif_encoder_index"), value.avif_encoder_index == 1 ? 2 : value.avif_encoder_index,
             fallback.avif_encoder_index == 1 ? 2 : fallback.avif_encoder_index);

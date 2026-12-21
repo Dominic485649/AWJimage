@@ -236,8 +236,8 @@ int main() {
         unlocked->config.memory_limit_bytes != 3ull * 1024 * 1024 * 1024)
       return fail("Memory unlock lost its manual value or argument-order independence.");
     const auto policy = awj::operation_memory_policy(unlocked->config);
-    if (!policy || !policy->unrestricted_memory || !policy->unrestricted_input || policy->input_limit() != UINT64_MAX)
-      return fail("Full unlock did not override the legacy input flag.");
+    if (!policy || policy->unrestricted_memory || !policy->unrestricted_input || policy->input_limit() != UINT64_MAX)
+      return fail("Manual memory limit or independent input unlock was lost.");
   }
   const auto shell_relocked = awj::parse_arguments({L"--shell-convert", L"--memory", L"3GiB",
       L"--unlock-memory-limit", L"--no-unlock-memory-limit"});
@@ -254,15 +254,14 @@ int main() {
       std::vector<std::wstring>{L"--memory", L"1b", L"--unlock-memory-limit", L"--no-unlock-max-input-file-bytes"},
       std::vector<std::wstring>{L"--no-unlock-max-input-file-bytes", L"--unlock-memory-limit", L"--memory", L"1b"}}) {
     auto parsed = awj::parse_arguments(args);
-    if (!parsed || parsed->config.memory_limit_bytes != 1 || !awj::freeze_operation_memory_policy(parsed->config) ||
-        !parsed->config.runtime_memory_policy->unrestricted_memory ||
-        parsed->config.runtime_memory_policy->input_limit() != UINT64_MAX)
-      return fail("Full unlock did not override a small retained manual budget/negative legacy flag.");
-    parsed->config.unlock_memory_limit = false;
-    if (awj::validate_config(parsed->config)) return fail("Relocking failed to validate the retained manual value.");
-    const auto policy = awj::operation_memory_policy(parsed->config);
-    if (!policy || policy->unrestricted_memory || policy->unrestricted_input)
-      return fail("Relocking reused a stale unlimited operation snapshot.");
+    if (parsed) return fail("Session unlock disabled manual budget validation.");
+  }
+  if (defaults.disk_spill != awj::DiskSpill::automatic ||
+      awj::parse_arguments({L"--disk-spill", L"bad"}))
+    return fail("Invalid disk spill default or validation.");
+  for (auto mode : {awj::DiskSpill::automatic, awj::DiskSpill::deny, awj::DiskSpill::force}) {
+    auto parsed = awj::parse_arguments({L"--disk-spill", awj::disk_spill_name(mode)});
+    if (!parsed || parsed->config.disk_spill != mode) return fail("Disk spill CLI lost its mode.");
   }
   if (awj::parse_arguments({L"--memory", L"1b"}) ||
       awj::parse_arguments({L"--unlock-max-input-file-bytes", L"--memory", L"1b"}))

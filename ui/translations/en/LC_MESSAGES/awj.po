@@ -336,6 +336,18 @@ msgstr "Available for AVIF/JPG; other formats ignore it."
 msgid "右键透明通道"
 msgstr "Context menu alpha channel"
 
+msgid "磁盘暂存"
+msgstr "Disk staging"
+
+msgid "拒绝"
+msgstr "Deny"
+
+msgid "手动值优先"
+msgstr "Manual limit takes priority"
+
+msgid "自动模式仅在 YUV 分配超出预算或内存不足时暂存。拒绝将禁用暂存，强制将始终分段写入磁盘。"
+msgstr "Auto stages YUV on budget or allocation failure. Deny disables staging. Force always writes strips to disk."
+
 msgid "强制"
 msgstr "Force"
 

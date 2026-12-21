@@ -74,6 +74,7 @@ export component MenuParameterPage inherits Rectangle {
     in-out property <string> menu-visual-quality-text;
     in-out property <string> menu-threads-text;
     in-out property <string> menu-memory-limit-text;
+    in-out property <int> menu-disk-spill-index;
     callback png-suffix-toggled(bool);
 
     horizontal-stretch: 1;
@@ -133,6 +134,7 @@ export component MenuParameterPage inherits Rectangle {
                 scale-percent-text <=> root.menu-scale-percent-text;
                 max-width-text <=> root.menu-max-width-text;
                 memory-limit-text <=> root.menu-memory-limit-text;
+    disk-spill-index <=> root.menu-disk-spill-index;
                 unlock-memory-limit: root.unlock-memory-limit;
                 panel-bg : root.panel-bg;
                 panel-border : root.panel-border;

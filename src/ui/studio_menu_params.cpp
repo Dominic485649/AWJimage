@@ -18,6 +18,7 @@ MenuFormatParams capture_menu_params_from_ui(const AwjStudio& app) {
                           .speed_text = shared_to_string(app.get_menu_speed_text()),
                           .threads_text = shared_to_string(app.get_menu_threads_text()),
                           .memory_limit_text = shared_to_string(app.get_menu_memory_limit_text()),
+                          .disk_spill_index = app.get_menu_disk_spill_index(),
                           .avif_encoder_index = app.get_menu_avif_encoder_index(),
                           .color_representation_index =
                               app.get_menu_color_representation_index(),
@@ -47,6 +48,7 @@ void apply_menu_params_to_ui(AwjStudio& app, const MenuFormatParams& params) {
   app.set_menu_speed_text(to_shared(params.speed_text));
   app.set_menu_threads_text(to_shared(params.threads_text));
   app.set_menu_memory_limit_text(to_shared(params.memory_limit_text));
+  app.set_menu_disk_spill_index(params.disk_spill_index);
   app.set_menu_avif_encoder_index(params.avif_encoder_index);
   app.set_menu_color_representation_index(
       params.color_representation_index);

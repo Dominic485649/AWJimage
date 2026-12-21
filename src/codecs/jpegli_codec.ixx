@@ -780,8 +780,10 @@ class JpegliImageEncoder final : public ImageEncoder {
           auto normalized = convert_image_pixels(image, request, stop_token, settings.resources);
           if (!normalized) return awj::compat::unexpected{normalized.error()};
           converted = std::move(*normalized);
+          settings.release_pixels(image);
         }
         auto normalized_settings = settings;
+        if (converted && settings.consumable == &image) normalized_settings.consumable = &*converted;
         normalized_settings.chroma_mode = effective_chroma;
         normalized_settings.tone_map_to_sdr_pixels = false;
         if (!settings.jpegli_xyb) return jpegli_detail::encode_yuv(converted ? *converted : image, normalized_settings, stop_token);
@@ -878,6 +880,7 @@ class JpegliImageEncoder final : public ImageEncoder {
           return awj::compat::unexpected{"JPG scanline 写入未推进。"};
         }
       }
+      settings.release_pixels(image);
       jpegli_finish_compress(&cinfo);
       if (output == nullptr || output_size == 0) {
         return awj::compat::unexpected{"JPG encoder 输出失败。"};
@@ -985,6 +988,7 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_yuv(
     if (!jpegli_write_raw_data(&cinfo, rows, cinfo.max_v_samp_factor * DCTSIZE))
       return awj::compat::unexpected{"JPG 原生 YUV 写入未推进。"};
   }
+  settings.release_pixels(image);
   jpegli_finish_compress(&cinfo);
   if (!context->output || !context->output_size) return awj::compat::unexpected{"JPG 原生 YUV 输出为空。"};
   auto storage = decoder_common::make_byte_buffer(context->output_size, "JPG raw output");

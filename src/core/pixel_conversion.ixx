@@ -635,7 +635,8 @@ awj::compat::expected<ImageBuffer, std::string> copy_yuv_pixels(const avifImage&
 
 awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
     const ImageBuffer& source, const PixelConversionRequest& request, awj::compat::stop_token stop = {},
-    const ResourcePlan& resources = {}) {
+    const ResourcePlan& resources = {}, bool* out_of_memory = nullptr,
+    std::size_t first_row = 0, std::size_t rows = 0) {
   try {
     if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
     if (auto valid = pixel_detail::validate(source); !valid) return awj::compat::unexpected{valid.error()};
@@ -727,7 +728,11 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
     }
     auto mapping = pixel_detail::hdr_map(reader, request, stop);
     if (!mapping) return awj::compat::unexpected{mapping.error()};
-    ImageBuffer output{.width = source.width, .height = source.height, .pixel_format = request.format,
+    if (!rows) rows = source.height;
+    if (rows > source.height || first_row > source.height - rows ||
+        (rows != source.height && (!is_yuv_format(request.format) || first_row % 2)))
+      return awj::compat::unexpected{"无效的 YUV 条带范围。"};
+    ImageBuffer output{.width = source.width, .height = rows, .pixel_format = request.format,
         .alpha_mode = request.preserve_alpha && source.alpha_mode != AlphaMode::none ? AlphaMode::straight : AlphaMode::none,
         .bit_depth = request.bit_depth, .source_info = source.source_info, .metadata = source.metadata};
     if (!output.source_info) output.source_info = ImageSourceInfo{};
@@ -753,11 +758,16 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
       const auto stride = size[0] * channels * (request.bit_depth > 8 ? 2u : 1u);
       auto count = decoder_common::checked_image_bytes(stride, size[1], "pixel conversion");
       if (!count) return awj::compat::unexpected{count.error()};
-      if (!encoding_defaults::byte_sum_fits(allocation, *count, encoding_defaults::effective_max_input_file_bytes()))
+      if (!encoding_defaults::byte_sum_fits(allocation, *count, encoding_defaults::effective_max_input_file_bytes())) {
+        if (out_of_memory) *out_of_memory = true;
         return awj::compat::unexpected{"目标像素超过内存上限。"};
+      }
       allocation += *count;
       auto bytes = decoder_common::make_byte_buffer(*count, "pixel conversion");
-      if (!bytes) return awj::compat::unexpected{bytes.error()};
+      if (!bytes) {
+        if (out_of_memory) *out_of_memory = true;
+        return awj::compat::unexpected{bytes.error()};
+      }
       output.planes[c] = ImagePlane{.bytes = std::move(*bytes), .stride = stride};
     }
     const auto row_options = pixel_detail::row_options(resources, hdr_cost::add(
@@ -777,7 +787,7 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
       avifRGBImage rgb{};
       avifRGBImageSetDefaults(&rgb, &*view);
       rgb.format = AVIF_RGB_FORMAT_RGBA; rgb.depth = source.bit_depth;
-      rgb.pixels = reinterpret_cast<std::uint8_t*>(const_cast<std::byte*>(source.planes[0].read_bytes().data()));
+      rgb.pixels = reinterpret_cast<std::uint8_t*>(const_cast<std::byte*>(source.planes[0].read_bytes().data() + first_row * source.planes[0].stride));
       if (source.planes[0].stride > UINT32_MAX) return awj::compat::unexpected{"RGBA stride 超过 API 限制。"};
       rgb.rowBytes = static_cast<std::uint32_t>(source.planes[0].stride);
       rgb.alphaPremultiplied = source.alpha_mode == AlphaMode::premultiplied ? AVIF_TRUE : AVIF_FALSE;
@@ -786,6 +796,7 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
       // libavif documents maxThreads as YUV -> RGB only. RGB -> YUV ignores
       // that field; keep this library path explicit rather than claiming it is parallel.
       const auto converted = avifImageRGBToYUV(&*view, &rgb);
+      if (converted == AVIF_RESULT_OUT_OF_MEMORY && out_of_memory) *out_of_memory = true;
       if (converted != AVIF_RESULT_OK) return awj::compat::unexpected{std::string{"RGB 转 YUV 失败: "} + avifResultToString(converted)};
       if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
       return output;
@@ -827,17 +838,18 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
             [&](std::size_t y) -> awj::compat::expected<void, std::string> {
               for (std::size_t x = 0; x < size[0]; ++x) {
                 if (x % 1024 == 0 && stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
+                const auto sy = y + first_row / ((c == 1 || c == 2) ? factors[1] : 1);
                 float value{};
-                if (c == 3) value = pixel_detail::sample(source, 3, x, y) /
+                if (c == 3) value = pixel_detail::sample(source, 3, x, sy) /
                     static_cast<float>((1u << source.bit_depth) - 1) * maximum;
-                else if (c == 0) value = (pixel_detail::sample(source, 0, x, y) - reader.color.biasY) /
+                else if (c == 0) value = (pixel_detail::sample(source, 0, x, sy) - reader.color.biasY) /
                     reader.color.rangeY * target.rangeY + target.biasY;
                 else {
                   if (neutral || source.pixel_format == PixelFormat::gray) value = reader.color.biasUV;
-                  else if (source.pixel_format == output.pixel_format) value = pixel_detail::sample(source, c, x, y);
+                  else if (source.pixel_format == output.pixel_format) value = pixel_detail::sample(source, c, x, sy);
                   else {
                     std::size_t count{};
-                    for (std::size_t py = y * factors[1]; py < std::min((y + 1) * factors[1], source.height); ++py)
+                    for (std::size_t py = sy * factors[1]; py < std::min((sy + 1) * factors[1], source.height); ++py)
                       for (std::size_t px = x * factors[0]; px < std::min((x + 1) * factors[0], source.width); ++px) {
                         value += pixel_detail::chroma(source, c, px, py); ++count;
                       }
@@ -868,7 +880,7 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
     const auto factors = yuv ? pixel_detail::subsampling(request.format) : std::array<std::size_t, 2>{1, 1};
     // A unit owns the entire chroma row and its 1/2 luma rows. Splitting an
     // odd 420 edge between workers would race the shared U/V output samples.
-    const auto block_rows = source.height / factors[1] + (source.height % factors[1] != 0);
+    const auto block_rows = rows / factors[1] + (rows % factors[1] != 0);
     auto converted = parallel_rows_detail::for_each(block_rows,
         source.width * factors[1], row_options, stop,
         [&](std::size_t block_row) -> awj::compat::expected<void, std::string> {
@@ -876,9 +888,9 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
           for (std::size_t bx = 0; bx < source.width; bx += factors[0]) {
             if (bx % 1024 == 0 && stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
             float sum_u{}, sum_v{}; std::size_t count{};
-            for (std::size_t y = by; y < std::min(by + factors[1], source.height); ++y) {
+            for (std::size_t y = by; y < std::min(by + factors[1], rows); ++y) {
               for (std::size_t x = bx; x < std::min(bx + factors[0], source.width); ++x) {
-                auto rgba = (*mapping)(reader(x, y));
+                auto rgba = (*mapping)(reader(x, y + first_row));
                 if (!rgba) return awj::compat::unexpected{rgba.error()};
                 if (!yuv) {
                   for (std::size_t c = 0; c < 4; ++c) {
@@ -907,7 +919,10 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
         });
     if (!converted) return awj::compat::unexpected{converted.error()};
     return output;
-  } catch (const std::bad_alloc&) { return awj::compat::unexpected{"像素转换内存不足。"}; }
+  } catch (const std::bad_alloc&) {
+    if (out_of_memory) *out_of_memory = true;
+    return awj::compat::unexpected{"像素转换内存不足。"};
+  }
     catch (const std::length_error&) { return awj::compat::unexpected{"像素转换尺寸超过限制。"}; }
 }
 

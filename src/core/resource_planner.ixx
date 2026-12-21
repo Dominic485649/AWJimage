@@ -74,9 +74,12 @@ std::uint64_t avif_codec_workspace_bytes(std::uint64_t padded_pixels,
 }
 
 // Direct backend/WGC callers may supply a previously finite resource plan.
-// The session opt-out wins there too; it must not be reinterpreted as auto.
+// Preserve reservations, but never let an old plan override a manual cap.
 ResourcePlan normalize_memory_policy_resources(const AppConfig& cfg, ResourcePlan plan) noexcept {
-  if (cfg.unlock_memory_limit) {
+  if (cfg.memory_limit_bytes) {
+    plan.memory_limit_bytes = cfg.memory_limit_bytes;
+    plan.memory_reservation_bytes = std::min(plan.memory_reservation_bytes, cfg.memory_limit_bytes);
+  } else if (cfg.memory_unlocked()) {
     plan.memory_limit_bytes = 0;
     plan.memory_reservation_bytes = 0;
     plan.memory_file_parallelism = std::max(1, plan.file_parallelism);
@@ -115,7 +118,7 @@ std::uint64_t automatic_memory_limit(MemoryStatus status) noexcept {
 // before consulting that value; downstream 0 must not turn back into automatic.
 std::uint64_t effective_memory_limit(const AppConfig& cfg,
                                     MemoryStatus status) noexcept {
-  if (cfg.unlock_memory_limit) return 0;
+  if (cfg.memory_unlocked()) return 0;
   return cfg.memory_limit_bytes != 0 ? cfg.memory_limit_bytes
                                      : automatic_memory_limit(status);
 }
@@ -125,7 +128,7 @@ std::uint64_t effective_memory_limit(const AppConfig& cfg,
 [[nodiscard]] awj::compat::expected<std::uint64_t, std::string> checked_effective_memory_limit(
     const AppConfig& cfg, MemoryStatus status) {
   const auto limit = effective_memory_limit(cfg, status);
-  if (!cfg.unlock_memory_limit && limit == 0) {
+  if (!cfg.memory_unlocked() && limit == 0) {
     return awj::compat::unexpected{
         "无法确定非零的 auto 工作集内存预算（系统内存信息不可用或过小）；"
         "请重试或通过 --memory 显式指定预算。"};
@@ -137,7 +140,7 @@ std::uint64_t effective_memory_limit(const AppConfig& cfg,
     const AppConfig& cfg) {
   // Neither an explicit budget nor the full session unlock needs an OS query.
   return checked_effective_memory_limit(cfg,
-      cfg.unlock_memory_limit || cfg.memory_limit_bytes != 0 ? MemoryStatus{} : current_memory_status());
+      cfg.memory_unlocked() || cfg.memory_limit_bytes != 0 ? MemoryStatus{} : current_memory_status());
 }
 
 // Preserve already-resolved finite plans (including per-file reservations).
@@ -146,7 +149,7 @@ std::uint64_t effective_memory_limit(const AppConfig& cfg,
 [[nodiscard]] awj::compat::expected<ResourcePlan, std::string> checked_memory_policy_resources(
     const AppConfig& cfg, ResourcePlan plan, MemoryStatus status) {
   plan = normalize_memory_policy_resources(cfg, plan);
-  if (cfg.unlock_memory_limit || plan.memory_limit_bytes != 0) return plan;
+  if (cfg.memory_unlocked() || plan.memory_limit_bytes != 0) return plan;
   const auto limit = checked_effective_memory_limit(cfg, status);
   if (!limit) return awj::compat::unexpected{limit.error()};
   plan.memory_limit_bytes = *limit;
@@ -156,18 +159,18 @@ std::uint64_t effective_memory_limit(const AppConfig& cfg,
 [[nodiscard]] awj::compat::expected<ResourcePlan, std::string> checked_memory_policy_resources(
     const AppConfig& cfg, ResourcePlan plan) {
   return checked_memory_policy_resources(cfg, plan,
-      cfg.unlock_memory_limit || cfg.memory_limit_bytes != 0 || plan.memory_limit_bytes != 0
+      cfg.memory_unlocked() || cfg.memory_limit_bytes != 0 || plan.memory_limit_bytes != 0
           ? MemoryStatus{} : current_memory_status());
 }
 
 std::string_view memory_limit_mode(const AppConfig& cfg) noexcept {
-  if (cfg.unlock_memory_limit) return "unlocked";
+  if (cfg.memory_unlocked()) return "unlocked";
   return cfg.memory_limit_bytes != 0 ? "manual" : "automatic";
 }
 
 std::string_view memory_limit_source(const AppConfig& cfg,
                                      MemoryStatus status) noexcept {
-  if (cfg.unlock_memory_limit) return "session_unlock";
+  if (cfg.memory_unlocked()) return "session_unlock";
   if (cfg.memory_limit_bytes != 0) return "configuration";
   if (status.total_bytes == 0 && status.available_bytes == 0)
     return "system_unavailable";
@@ -204,14 +207,10 @@ ResourcePlan plan_resources(ResourcePlanRequest request) noexcept {
 ResourcePlan plan_grid_encode_resources(ResourcePlan base,
                                                int tile_count) noexcept {
   const int budget = per_file_thread_budget(base);
-  const int tiles = std::max(1, tile_count);
-  const int tile_parallelism = std::min(tiles, budget);
-  const int per_tile_threads = budget / tile_parallelism;
-  return ResourcePlan{.file_parallelism = tile_parallelism,
-                      .encoder_threads_per_file = per_tile_threads,
-                      .global_thread_budget = budget,
-                      .memory_limit_bytes = base.memory_limit_bytes,
-                      .memory_file_parallelism = tile_parallelism};
+  (void)tile_count;
+  base.file_parallelism = base.memory_file_parallelism = 1;
+  base.encoder_threads_per_file = base.global_thread_budget = budget;
+  return base;
 }
 
 ResourcePlan plan_large_mode_resources(ResourcePlan base,

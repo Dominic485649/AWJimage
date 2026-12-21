@@ -1012,6 +1012,17 @@ int main(int argc, char** argv) {
         }
       });
       const auto csv = read_text(cfg.output_dir / "log" / "summery.csv");
+      if (configured == 1) {
+        if (summary || summary.error().find("64MiB") == std::string::npos)
+          return fail(summary ? "A one-byte manual limit was accepted." : summary.error());
+        continue;
+      }
+      if (configured) {
+        if (!summary || summary->ok_count != 1 ||
+            csv.find(",manual,configuration,") == std::string::npos)
+          return fail("Explicit budget was overridden by session unlock.");
+        continue;
+      }
       if (!summary || summary->ok_count != 1 || !traced ||
           awj::encoding_defaults::current_memory_policy() != outer_policy ||
           csv.find("memory_budget_bytes,memory_budget_mode,memory_budget_source,estimated_working_set_bytes") == std::string::npos ||
@@ -1038,7 +1049,7 @@ int main(int argc, char** argv) {
     auto cfg = awj::default_app_config();
     cfg.output_format = awj::OutputFormat::png;
     cfg.quality = 100;
-    cfg.memory_limit_bytes = 1;
+    cfg.memory_limit_bytes = 0;
     cfg.unlock_memory_limit = true;
     cfg.unlock_max_input_file_bytes = false;
     awj::FileLogger logger{root, false};
@@ -1048,7 +1059,7 @@ int main(int argc, char** argv) {
     awj::NativeBackend direct{cfg, logger, stale, reject_reservation};
     auto encoded = direct.encode_memory(awj::ImageDecodeResult{.image = make_test_image()});
     if (!encoded || encoded->encoded.bytes.empty() || encoded->diagnostics.memory_budget_bytes != 0 || reserved ||
-        awj::encoding_defaults::current_memory_policy() != outer_policy || cfg.memory_limit_bytes != 1)
+        awj::encoding_defaults::current_memory_policy() != outer_policy || cfg.memory_limit_bytes != 0)
       return fail(encoded ? "Direct backend retained a stale budget/callback or leaked its scope." : encoded.error());
     std::stop_source stopped;
     stopped.request_stop();
@@ -1056,6 +1067,7 @@ int main(int argc, char** argv) {
       return fail("Direct backend full unlock disabled cancellation.");
     for (const bool legacy_input_only : {false, true}) {
       auto limited_cfg = cfg;
+      limited_cfg.memory_limit_bytes = 1;
       limited_cfg.unlock_memory_limit = false;
       limited_cfg.unlock_max_input_file_bytes = legacy_input_only;
       awj::NativeBackend limited{limited_cfg, logger, stale};
@@ -1120,7 +1132,7 @@ int main(int argc, char** argv) {
       cfg.image_size_limit.mode = awj::ImageSizeLimitMode::none;
       cfg.chroma_mode = awj::ChromaMode::yuv444;
       cfg.quality = 50; cfg.speed = 10; cfg.max_jobs = 2;
-      cfg.memory_limit_bytes = 1; cfg.unlock_memory_limit = true;
+      cfg.memory_limit_bytes = 0; cfg.unlock_memory_limit = true;
       cfg.unlock_max_input_file_bytes = false;
       cfg.studio_large_action = manual_worker ? L"grid" : L"";
       cfg.write_summary = true;

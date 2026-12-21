@@ -210,6 +210,7 @@ awj::compat::expected<awj::AppConfig, std::string> config_from_parameter_params(
   const auto memory = parse_memory_limit_field(params.memory_limit_text);
   if (!memory) return awj::compat::unexpected{memory.error()};
   config->memory_limit_bytes = *memory;
+  config->disk_spill = static_cast<awj::DiskSpill>(params.disk_spill_index);
   config->output_policy = awj::OutputPolicy::normal;
   return config;
 }
@@ -274,6 +275,7 @@ ParameterFormatParams parameter_params_from_config(const awj::AppConfig& config)
   params.threads_text = config.max_jobs == awj::default_max_jobs()
                             ? std::string{}
                             : text_from_int(config.max_jobs);
+  params.disk_spill_index = static_cast<int>(config.disk_spill);
   if (config.memory_limit_bytes != 0) {
     params.memory_limit_text = text_from_int(static_cast<int>(
         (config.memory_limit_bytes + awj::studio_defaults::bytes_per_gib - 1) /

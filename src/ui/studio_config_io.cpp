@@ -208,6 +208,7 @@ awj::compat::expected<void, std::string> apply_menu_config_values(
     if (auto r = one(apply_string(menu_config_key(prefix, "bit_depth_text"), param.bit_depth_text)); !r) return r;
     if (auto r = one(apply_string(menu_config_key(prefix, "speed_text"), param.speed_text)); !r) return r;
     if (auto r = one(apply_string(menu_config_key(prefix, "threads_text"), param.threads_text)); !r) return r;
+    if (auto r = one(apply_int(menu_config_key(prefix, "disk_spill_index"), 0, 2, param.disk_spill_index)); !r) return r;
     if (auto r = one(apply_string(menu_config_key(prefix, "memory_limit_text"), param.memory_limit_text)); !r) return r;
     if (auto r = one(apply_int(menu_config_key(prefix, "avif_encoder_index"), 0, 3, param.avif_encoder_index)); !r) return r;
     if (param.avif_encoder_index == 1 || param.avif_encoder_index == 3) {

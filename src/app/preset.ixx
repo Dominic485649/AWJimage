@@ -59,6 +59,7 @@ struct PresetFormat {
   bool jxl_jpeg_lossless{true};
   int max_jobs{default_max_jobs()};
   std::uint64_t memory_limit_bytes{};
+  int disk_spill{};
   ImageSizeLimit image_size_limit{};
   bool menu_strip_metadata{};
   bool menu_allow_wic_fallback{true};
@@ -473,6 +474,7 @@ awj::compat::expected<void, std::string> load_format(const Json& object,
   if (auto r = load_bool(object, "jxl_jpeg_lossless", target.jxl_jpeg_lossless); !r) return r;
   if (auto r = load_int(object, "threads", 1, encoding_defaults::max_automatic_thread_budget,
                          target.max_jobs); !r) return r;
+  if (auto r = load_int(object, "disk_spill", 0, 2, target.disk_spill); !r) return r;
   if (auto r = load_u64(object, "memory_limit_bytes", 1ull << 50,
                          target.memory_limit_bytes); !r) return r;
   if (auto r = load_bool(object, "menu_strip_metadata", target.menu_strip_metadata); !r) return r;
@@ -528,6 +530,7 @@ Json format_json(const PresetFormat& value) {
               {"jxl_jpeg_lossless", value.jxl_jpeg_lossless},
               {"threads", value.max_jobs},
               {"memory_limit_bytes", value.memory_limit_bytes},
+              {"disk_spill", value.disk_spill},
               {"menu_strip_metadata", value.menu_strip_metadata},
               {"menu_allow_wic_fallback", value.menu_allow_wic_fallback},
               {"menu_close_on_finish", value.menu_close_on_finish},
@@ -874,6 +877,7 @@ PresetFormat preset_format_from_config(const AppConfig& config) {
   preset.jxl_jpeg_lossless = config.jxl_jpeg_lossless;
   preset.max_jobs = config.max_jobs;
   preset.memory_limit_bytes = config.memory_limit_bytes;
+  preset.disk_spill = static_cast<int>(config.disk_spill);
   preset.image_size_limit = config.image_size_limit;
   return preset;
 }
@@ -902,6 +906,7 @@ AppConfig config_from_user_preset(const UserPreset& preset,
   config.jxl_jpeg_lossless = source.jxl_jpeg_lossless;
   config.max_jobs = source.max_jobs;
   config.memory_limit_bytes = source.memory_limit_bytes;
+  config.disk_spill = static_cast<DiskSpill>(source.disk_spill);
   config.image_size_limit = source.image_size_limit;
   return config;
 }

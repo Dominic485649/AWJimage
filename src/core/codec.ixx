@@ -320,6 +320,14 @@ struct NativeEncodeSettings {
   std::function<bool(std::uint64_t)> memory_reservation{};
   std::uint64_t memory_base_reservation{};
   std::optional<GridPlan> avif_grid_plan{};
+  DiskSpill disk_spill{DiskSpill::deny};
+  fs::path spill_root{};
+  // Only the single-use file pipeline may transfer ownership. Views, SDK
+  // callers, animations and repeated quality trials keep their inputs.
+  ImageBuffer* consumable{};
+  void release_pixels(const ImageBuffer& source) const noexcept {
+    if (consumable == &source) consumable->planes.clear();
+  }
   std::span<const std::byte> jxl_rgb8_input{};
   std::span<const std::byte> jpegli_rgb8_input{};
   std::function<void(std::size_t, std::size_t)> frame_progress{};

@@ -176,6 +176,7 @@ struct MenuFormatParams {
   std::string speed_text{};
   std::string threads_text{};
   std::string memory_limit_text{};
+  int disk_spill_index{};
   int avif_encoder_index{};
   int color_representation_index{};
   int chroma_index{};
@@ -215,6 +216,7 @@ struct ParameterFormatParams {
   bool jxl_jpeg_lossless{true};
   std::string threads_text{};
   std::string memory_limit_text{};
+  int disk_spill_index{};
   bool menu_strip_metadata{};
   bool menu_allow_wic_fallback{true};
   bool menu_close_on_finish{true};

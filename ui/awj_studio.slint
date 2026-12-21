@@ -73,6 +73,7 @@ export component AwjStudio inherits Window {
     in-out property <int> alpha-policy-index: 1;
     in-out property <string> threads-text: "";
     in-out property <string> memory-limit-text: "";
+    in-out property <int> disk-spill-index;
     in-out property <bool> unlock-memory-limit: false;
     // 输入/缓冲解除状态仅由会话主开关派生，不再允许独立分歧。
     out property <bool> unlock-max-input-file-bytes: root.unlock-memory-limit;
@@ -136,6 +137,7 @@ export component AwjStudio inherits Window {
     in-out property <string> menu-visual-quality-text: "";
     in-out property <string> menu-threads-text: "";
     in-out property <string> menu-memory-limit-text: "";
+    in-out property <int> menu-disk-spill-index;
     in-out property <string> menu-bit-depth-text: "";
     in-out property <string> menu-speed-text: "5";
     in-out property <int> menu-avif-encoder-index: 0;
@@ -687,6 +689,7 @@ export component AwjStudio inherits Window {
     scale-percent-text <=> root.scale-percent-text;
     max-width-text <=> root.max-width-text;
     memory-limit-text <=> root.memory-limit-text;
+    disk-spill-index <=> root.disk-spill-index;
     unlock-memory-limit: root.unlock-memory-limit;
     open-preset-editor() => { root.preset-editor-delete-confirmation = false; root.open-preset-editor(); }
     open-preset-delete-confirmation() => { root.preset-editor-delete-confirmation = true; root.open-preset-editor(); }
@@ -772,6 +775,7 @@ export component AwjStudio inherits Window {
     menu-visual-quality-text <=> root.menu-visual-quality-text;
     menu-threads-text <=> root.menu-threads-text;
     menu-memory-limit-text <=> root.menu-memory-limit-text;
+    menu-disk-spill-index <=> root.menu-disk-spill-index;
     unlock-memory-limit: root.unlock-memory-limit;
     menu-size-limit-index <=> root.menu-size-limit-index;
     menu-speed-text <=> root.menu-speed-text;

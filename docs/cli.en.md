@@ -33,6 +33,18 @@ Open PowerShell in the extracted folder. On Linux, replace `.\AWJ.com` with `./A
 
 `-o` takes a directory. `-m` sets the filename pattern. By default AWJ uses the original stem in the input directory and adds a number if needed. Other collision policies include `overwrite`, `time` and `random`. Logs go to `log/awj.log` and `log/summery.csv` under the output directory.
 
+## AVIF Grid
+
+AWJ waits for regular images to finish, then encodes one Grid image at a time. Cells run in row-major order and each receives the full `--threads` budget. Explicit `--memory` takes priority over `--unlock-memory-limit`. Decode and resize must fit before staging can begin.
+
+| Option | Behavior |
+| --- | --- |
+| `--disk-spill auto` | Default. Stage when the full YUV allocation exceeds the budget or a recoverable allocation failure occurs during conversion or cell encoding. |
+| `--disk-spill deny` | Fail on insufficient memory without staging. |
+| `--disk-spill force` | Write strips directly to disk to avoid retaining both full RGB and YUV images. |
+
+AWJ tries `.temp` beside the executable first, then the system temporary directory. Files are removed on close. A 48000×32000 10-bit 4:4:4 image without alpha requires about 8.58 GiB of disk space. One cell and its encoder must still fit in memory. Look for `libavif-grid-disk` in the log.
+
 ## Quality and color
 
 | `-f` | Default quality | `--color`, default first | Bit depth with `-d` |

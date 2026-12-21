@@ -1,8 +1,8 @@
 {
-  "awj_version": "1.5.2",
+  "awj_version": "1.5.3",
   "selected_at": "2026-12-08",
   "reviewed_at": "2026-12-20",
-  "review_scope": "AWJ 1.5.2 仅本地构建 SDK，沿用 1.5.1 的依赖版本、补丁和 vcpkg 基线。",
+  "review_scope": "AWJ 1.5.3 整合 SDK 与 AVIF Grid 串行编码及暂存适配，沿用既有依赖基线。",
   "policy": "Select latest stable upstream releases when preparing each AWJ version. Pin AOM to the official main commit selected for this AWJ version. Verify downloaded source archives and local patches by hash. Builds use immutable source pins.",
   "vcpkg_baseline": "085a2c3559229d0f0828d8eabc5d8acecefef2ba",
   "libultrahdr": {
@@ -48,6 +48,8 @@
       "cmake/patch_libavif_primary_item.cmake",
       "cmake/patch_libavif_gain_map_threads.cmake",
       "cmake/patch_libavif_prescaled_layers.cmake",
+      "cmake/awj_grid_budget.c",
+      "cmake/serial_grid.cmake",
       "cmake/libavif-prescaled-768b3dfe.patch"
     ],
     "upstream_backports": [
@@ -170,6 +172,8 @@
   "local_build_sha256": {
     "cmake/patch_libheif_decoder_only.cmake": "2db12d016184fc23bc7d3e9185313b13251e800df718d0d7c5e88163686fc328",
     "cmake/patch_libheif_gain_map.cmake": "10ae2230394038a30d4a6dfa9a34eceb0e3f576770b9eb0f19295ca5b4ba4046",
+    "cmake/awj_grid_budget.c": "adf33252552c3ad4988bce304cbef4502a72e29527ff3615d1ad37e54997856c",
+    "cmake/serial_grid.cmake": "822480b495ed0668efaa616e3bcdc72cc1f1c931184887aee63409e6193d2efb",
     "cmake/patch_libavif_parallel_grid.cmake": "b78f909a71cf3cb8cdfbdf8469213813744ee486a7a6ae1f23368d7c75858e1b",
     "cmake/patch_libavif_animation_budget.cmake": "b2f2c1a3a5409bfe3eee5b0bad047327f5acafe4f46bc410e805f1f1b0c1a5d6",
     "cmake/patch_libavif_primary_item.cmake": "dceb7ac2fd8feb50128212c51169dc771894c00c872027aed0a5fbd9c7db9e22",

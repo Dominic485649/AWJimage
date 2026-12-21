@@ -93,12 +93,12 @@ try {
         $flags = if ($order -eq 0) { @('--unlock-memory-limit','--no-unlock-max-input-file-bytes') }
                  else { @('--no-unlock-max-input-file-bytes','--unlock-memory-limit') }
         $arguments = @('--in-range','hdr','--stdin-scrgb','2x2','-o',$output) + $common +
-            @('--memory','1B','--studio-input-limit-bytes','31') + $flags
+            @('--memory','auto','--studio-input-limit-bytes','31') + $flags
         $null = Invoke-PolicyCase "wgc-unlocked-$order" $WgcCli $arguments -InputBytes $frame -Success $true
         Assert-Png (Join-Path $output 'stdin.png') 2 2
     }
     $badOutput = Join-Path $run 'wgc-invalid'
-    $unlockedWgc = @('--in-range','hdr','--stdin-scrgb','2x2','-o',$badOutput) + $common + @('--memory','1B','--unlock-memory-limit')
+    $unlockedWgc = @('--in-range','hdr','--stdin-scrgb','2x2','-o',$badOutput) + $common + @('--memory','auto','--unlock-memory-limit')
     $null = Invoke-PolicyCase 'wgc-short' $WgcCli $unlockedWgc -InputBytes $frame[0..15] -Success $false -Diagnostic '数据短于声明'
     $null = Invoke-PolicyCase 'wgc-trailing' $WgcCli $unlockedWgc -InputBytes ([byte[]]($frame + 0)) -Success $false -Diagnostic '数据长于声明'
     $overflow = @('--in-range','hdr','--stdin-scrgb','4294967295x4294967295','-o',$badOutput) + $common + @('--unlock-memory-limit')
@@ -107,10 +107,11 @@ try {
 
     $normalOutput = Join-Path $run 'normal-unlocked'
     $normal = @('-i',$InputImage,'-o',$normalOutput) + $common +
-        @('--memory','1B','--studio-input-limit-bytes','1','--unlock-memory-limit','--no-unlock-max-input-file-bytes')
+        @('--memory','auto','--studio-input-limit-bytes','1','--unlock-memory-limit','--no-unlock-max-input-file-bytes')
     $null = Invoke-PolicyCase 'normal-unlocked' $Cli $normal -Success $true
     Assert-Png (Join-Path $normalOutput 'pixel.png') 1 1
     $legacyOutput = Join-Path $run 'legacy-too-small.png'
+    $null = Invoke-PolicyCase 'manual-overrides-unlock' $Cli ($normal + @('--memory','1B')) -Success $false -Diagnostic '--memory 不能低于 64MiB'
     $legacy = @('-i',$InputImage,'-o',$legacyOutput) + $common + @('--memory','1B','--unlock-max-input-file-bytes')
     $null = Invoke-PolicyCase 'legacy-retains-working-budget' $Cli $legacy -Success $false -Diagnostic '--memory 不能低于 64MiB'
     if (Test-Path -LiteralPath $legacyOutput) { throw '仅输入解除错误地放开了工作集预算。' }

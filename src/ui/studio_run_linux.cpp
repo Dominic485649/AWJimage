@@ -127,6 +127,7 @@ struct LinuxParameterParams {
   bool jxl_jpeg_lossless{true};
   std::string threads_text{};
   std::string memory_limit_text{};
+  int disk_spill_index{};
   int size_limit_index{};
   std::string max_width_text{};
   std::string max_height_text{};
@@ -1953,6 +1954,7 @@ LinuxParameterParams capture_linux_parameter_params(const AwjStudio& app) {
           .jxl_jpeg_lossless = app.get_jxl_jpeg_lossless(),
           .threads_text = shared_to_string(app.get_threads_text()),
           .memory_limit_text = shared_to_string(app.get_memory_limit_text()),
+          .disk_spill_index = app.get_disk_spill_index(),
           .size_limit_index = app.get_size_limit_index(),
           .max_width_text = shared_to_string(app.get_max_width_text()),
           .max_height_text = shared_to_string(app.get_max_height_text()),
@@ -1983,6 +1985,7 @@ void apply_linux_parameter_params(AwjStudio& app,
   app.set_jxl_jpeg_lossless(params.jxl_jpeg_lossless);
   app.set_threads_text(to_shared(params.threads_text));
   app.set_memory_limit_text(to_shared(params.memory_limit_text));
+  app.set_disk_spill_index(params.disk_spill_index);
   app.set_size_limit_index(params.size_limit_index);
   app.set_max_width_text(to_shared(params.max_width_text));
   app.set_max_height_text(to_shared(params.max_height_text));
@@ -2070,6 +2073,7 @@ awj::compat::expected<awj::AppConfig, std::string> linux_config_from_parameter_p
                 awj::wide_from_utf8(params.quality_text));
   }
   push_option(args, L"--threads", awj::wide_from_utf8(params.threads_text));
+  push_option(args, L"--disk-spill", awj::disk_spill_name(static_cast<awj::DiskSpill>(params.disk_spill_index)));
   push_option(args, L"--memory",
               memory_arg_from_ui(awj::wide_from_utf8(params.memory_limit_text)));
   push_option(args, L"--depth", awj::wide_from_utf8(params.bit_depth_text));
@@ -2185,6 +2189,7 @@ LinuxParameterParams linux_parameter_params_from_config(const awj::AppConfig& co
   params.threads_text = config.max_jobs == awj::default_max_jobs()
                             ? std::string{}
                             : awj::compat::format("{}", config.max_jobs);
+  params.disk_spill_index = static_cast<int>(config.disk_spill);
   if (config.memory_limit_bytes != 0) {
     params.memory_limit_text = awj::compat::format(
         "{}", (config.memory_limit_bytes + awj::studio_defaults::bytes_per_gib - 1) /
@@ -2863,6 +2868,7 @@ void initialize_ui(AwjStudio& app) {
   app.set_quality_text(to_shared(awj::compat::format("{}", awj::default_quality_for(awj::OutputFormat::avif))));
   app.set_template_text(to_shared(std::string{awj::encoding_defaults::default_output_template_text}));
   app.set_memory_limit_text(to_shared(std::string{awj::encoding_defaults::default_memory_limit_text}));
+  app.set_disk_spill_index(0);
   app.set_unlock_memory_limit(false);
   app.set_collision_index(awj::studio::default_queue_collision_index);
   app.set_write_log(false);

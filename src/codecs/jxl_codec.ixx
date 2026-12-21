@@ -1913,6 +1913,8 @@ class JXLImageEncoder final : public ImageEncoder {
         auto normalized = settings;
         normalized.tone_map_to_sdr_pixels = false;
         normalized.jxl_rgb8_input = {};
+        settings.release_pixels(image);
+        if (settings.consumable == &image) normalized.consumable = &*converted;
         return encode_pixels(*converted, normalized, stop_token, gain_map_depth);
       }
       if (stop_token.stop_requested()) {
@@ -2068,6 +2070,7 @@ class JXLImageEncoder final : public ImageEncoder {
             return awj::compat::unexpected{prepared_rgb.error()};
           }
           rgb = std::move(*prepared_rgb);
+          settings.release_pixels(image);
           rgb_input = std::span<const std::byte>{rgb};
         } else {
           const auto bytes_per_sample = image.bit_depth > 8 ? std::size_t{2} : std::size_t{1};
@@ -2103,6 +2106,7 @@ class JXLImageEncoder final : public ImageEncoder {
         }
       }
 
+      settings.release_pixels(image);
       if (encode_metadata_boxes) {
         if (stop_token.stop_requested()) {
           return awj::compat::unexpected{"任务已取消。"};

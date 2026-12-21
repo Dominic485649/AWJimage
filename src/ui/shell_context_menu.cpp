@@ -600,6 +600,7 @@ std::wstring build_convert_command_line(const std::filesystem::path& awj_exe,
   if (!params.quality_text.empty()) append_option(command, L"--quality", params.quality_text);
   if (!is_png && !params.visual_quality_text.empty()) append_option(command, L"--visual-quality", params.visual_quality_text);
   if (!params.threads_text.empty()) append_option(command, L"--threads", params.threads_text);
+  if (params.disk_spill_index) append_option(command, L"--disk-spill", params.disk_spill_index == 1 ? L"deny" : L"force");
   if (!params.memory_limit_text.empty()) append_option(command, L"--memory", params.memory_limit_text);
   if ((is_avif || is_jxl || is_png) && !params.bit_depth_text.empty()) {
     append_option(command, L"--depth", params.bit_depth_text);

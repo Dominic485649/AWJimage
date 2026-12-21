@@ -419,8 +419,8 @@ int verify_memory_budget_unlock() {
       for (const int page : {0, 1}) {
         app->set_selected_page(0); app->set_parameter_preset_index(page);
         const auto memory = find_one(app, english ? "Memory limit" : "内存限制", Role::TextInput);
-        if (!memory || memory->accessible_enabled().value_or(true))
-          return fail("解除模式下，普通/右键菜单手动内存值仍可覆盖主开关。");
+        if (!memory || !memory->accessible_enabled().value_or(false))
+          return fail("解除自动预算后仍应允许手动输入预算。");
         const auto value = memory->accessible_value();
         if (!value || *value != (page ? "3.75" : "2.25"))
           return fail("解除模式没有在实际输入框中保留两套手动内存值。");
@@ -467,6 +467,16 @@ int verify_parameter_hint_policy() {
       app->set_selected_page(0); app->set_format_index(0); app->set_menu_format_index(0); app->show();
       for (const int page : {0, 1}) for (const int mode : {0, 1}) {
         app->set_parameter_preset_index(page);
+        const auto staging = find_one(app, english ? "Disk staging" : "磁盘暂存",
+            slint::language::AccessibleRole::Combobox);
+        if (!staging) return fail("AVIF 资源限制缺少磁盘暂存选项。");
+        staging->invoke_accessible_default_action();
+        send_key(app, slint::platform::key_codes::Home);
+        if (mode) send_key(app, slint::platform::key_codes::DownArrow);
+        send_key(app, slint::platform::key_codes::Return);
+        slint::private_api::testing::mock_elapsed_time(1);
+        if ((page ? app->get_menu_disk_spill_index() : app->get_disk_spill_index()) != mode)
+          return fail("磁盘暂存选项没有回写。");
         const auto dimensions = find_one(app, english ? "Image size limit" : "图片尺寸限制",
             slint::language::AccessibleRole::Combobox);
         if (!dimensions) return fail("缺少可操作的尺寸下拉框。");
@@ -547,12 +557,12 @@ int verify_native_memory_controls(const slint::ComponentHandle<AwjStudio>& app,
   }
   const auto memory = find_one(app, english ? "Memory limit" : "内存限制", Role::TextInput);
   if (!memory || !element_inside_window(app, *memory) ||
-      memory->accessible_enabled() != std::optional{!unlocked})
+      memory->accessible_enabled() != std::optional{true})
     return fail("原生参数页内存输入不可见，或解除优先级未反映到实际控件。");
   const auto value = memory->accessible_value();
   if (!value || *value != (view == 1 ? "3.75" : "2.25"))
     return fail("原生参数页的实际输入值未保留。");
-  if (unlocked && (!find_one(app, english ? "Budget lifted for this session" : "当前会话已解除预算", Role::Text) ||
+  if (unlocked && (!find_one(app, english ? "Manual limit takes priority" : "手动值优先", Role::Text) ||
       !find_one(app, view == 1 ? (english ? "New sessions keep the menu budget" : "新会话沿用菜单预算")
                                : (english ? "Manual value preserved" : "保留手动值"), Role::Text)))
     return fail("原生参数页没有显示解除状态或对应的手动预算说明。");

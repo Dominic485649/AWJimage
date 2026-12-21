@@ -282,6 +282,7 @@ int main() try {
   preset.name = "照片 测试";
   preset.description = "keep original resources";
   preset.formats[0].max_jobs = 3;
+  preset.formats[0].disk_spill = 2;
   preset.formats[0].memory_limit_bytes = 1536ull * 1024 * 1024;
   preset.formats[0].visual_quality = 87;
   preset.formats[0].chroma_mode = awj::ChromaMode::yuv400;
@@ -352,6 +353,7 @@ int main() try {
       "固定模式比例预设没有传入 CLI");
   check(reread.formats[0].chroma_mode == awj::ChromaMode::yuv400 &&
       shell.config.chroma_mode == awj::ChromaMode::yuv400 &&
+      reread.formats[0].disk_spill == 2 &&
       reread.formats[0].memory_limit_bytes == preset.formats[0].memory_limit_bytes &&
       reread.formats[0].visual_quality == 87 && reread.formats[0].max_jobs == 3 &&
       reread.formats[0].image_size_limit.scale_percent.value_or(0) == 80 &&

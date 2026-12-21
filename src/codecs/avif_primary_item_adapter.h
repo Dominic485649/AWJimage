@@ -7,6 +7,13 @@
 extern "C" {
 #endif
 
+#ifdef AWJ_GRID_STATIC_AOM
+void awjGridBegin(uint64_t available);
+int awjGridEnd(void);
+#endif
+avifResult awjAddGrid(avifEncoder*, uint32_t, uint32_t, const avifImage* const*,
+                      avifResult (*)(void*, uint32_t), void*);
+
 // Implemented inside the pinned, statically linked libavif read.c, not its public API.
 // Precondition: avifDecoderParse(decoder) succeeded; the decoder and its I/O are
 // borrowed and must not be changed concurrently. No I/O or pixel decoding occurs.

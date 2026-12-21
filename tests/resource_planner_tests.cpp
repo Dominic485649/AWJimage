@@ -86,9 +86,9 @@ int main() {
         cfg.memory_limit_bytes = manual;
         const auto resolved = awj::checked_effective_memory_limit(cfg, awj::MemoryStatus{});
         const auto planned = awj::checked_memory_policy_resources(cfg, finite_plan, awj::MemoryStatus{});
-        if (!resolved || *resolved != 0 || !planned || planned->memory_limit_bytes != 0 ||
+        if (!resolved || *resolved != manual || !planned || planned->memory_limit_bytes != manual ||
             planned->memory_file_parallelism != 2 || cfg.memory_limit_bytes != manual)
-          return fail("Full unlock required system memory or failed to override a stale finite/manual budget.");
+          return fail("An explicit memory limit must survive session unlock.");
       }
     }
   }
@@ -150,8 +150,8 @@ int main() {
     cfg.unlock_max_input_file_bytes = false;
     const auto normalized = awj::normalize_memory_policy_resources(cfg,
         awj::ResourcePlan{.file_parallelism = 2, .memory_limit_bytes = 1, .memory_file_parallelism = 1});
-    if (normalized.memory_limit_bytes || normalized.memory_file_parallelism != 2 || cfg.memory_limit_bytes != 1)
-      return fail("Direct backend resource normalization retained a finite lower-priority budget.");
+    if (normalized.memory_limit_bytes != 1 || normalized.memory_file_parallelism != 1 || cfg.memory_limit_bytes != 1)
+      return fail("Direct backend dropped an explicit memory limit.");
   }
   awj::ImageBuffer reference{};
   reference.bit_depth = 16;
@@ -344,8 +344,8 @@ int main() {
         awj::memory_limit_source(cfg, status) != "session_unlock")
       return fail("Session unlock fell back to an automatic memory limit.");
     cfg.memory_limit_bytes = 3 * gib;
-    if (awj::effective_memory_limit(cfg, status) != 0 || cfg.memory_limit_bytes != 3 * gib)
-      return fail("Session unlock erased or failed to override a manual memory value.");
+    if (awj::effective_memory_limit(cfg, status) != 3 * gib || cfg.memory_limit_bytes != 3 * gib)
+      return fail("Manual budget must take priority over session unlock.");
     cfg.unlock_memory_limit = false;
     if (awj::effective_memory_limit(cfg, status) != 3 * gib ||
         awj::memory_limit_mode(cfg) != "manual" ||
@@ -490,15 +490,15 @@ int main() {
                          .memory_limit_bytes = 0,
                          .memory_file_parallelism = 1},
       4);
-  if (grid_resources.file_parallelism != 4 ||
-      grid_resources.encoder_threads_per_file != 2 ||
+  if (grid_resources.file_parallelism != 1 ||
+      grid_resources.encoder_threads_per_file != 8 ||
       grid_resources.file_parallelism * grid_resources.encoder_threads_per_file != 8) {
-    return fail("AVIF grid 线程预算未拆分为 tile 并行与 per-tile 线程。");
+    return fail("AVIF Grid 应把完整线程额度交给当前单块。");
   }
   const auto shared_grid = awj::plan_grid_encode_resources(
       {.file_parallelism = 2, .encoder_threads_per_file = 4, .global_thread_budget = 4}, 9);
-  if (shared_grid.global_thread_budget != 2 || shared_grid.file_parallelism != 2 ||
-      shared_grid.encoder_threads_per_file != 1)
+  if (shared_grid.global_thread_budget != 2 || shared_grid.file_parallelism != 1 ||
+      shared_grid.encoder_threads_per_file != 2)
     return fail("Grid 准备计划绕过了调用方的每文件 CPU 配额。");
 
   const auto large_resources = awj::plan_large_mode_resources(

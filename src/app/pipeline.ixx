@@ -544,8 +544,8 @@ awj::compat::expected<std::vector<WorkGroup>, std::string> build_work_groups(
     for (const auto& entry : classified)
       append(entry.file, entry.estimated_bytes, entry.exclusive_refinement, nullptr);
     for (const auto& item : large_items)
-      append(item.file, estimated_large_working_set_bytes(item, cfg, memory_budget), false, &item);
-    // 跨普通/Grid 的同名输出仍严格依照原输入索引串行，不能按分类次序重排。
+      append(item.file, estimated_large_working_set_bytes(item, cfg, memory_budget), true, &item);
+    // Preserve source order for colliding names within each phase.
     for (auto& group : groups) {
       awj::compat::ranges::sort(group.files, [](const auto& a, const auto& b) { return a.index < b.index; });
       awj::compat::ranges::sort(group.large_items, [](const auto& a, const auto& b) { return a.file.index < b.file.index; });
@@ -564,7 +564,7 @@ awj::compat::expected<std::vector<WorkGroup>, std::string> build_work_groups(
 
 std::uint64_t estimated_large_working_set_bytes(
     const BatchLargeImageItem& item, const AppConfig& cfg, std::uint64_t memory_budget) noexcept {
-  return estimated_regular_memory(item.dimensions, cfg, item.file.bytes, true, nullptr, memory_budget).bytes;
+  return estimated_regular_memory(item.dimensions, cfg, item.file.bytes, true, nullptr, memory_budget).decode_bytes;
 }
 
 std::uint64_t largest_large_mode_working_set(
@@ -1414,10 +1414,10 @@ EncodeResult encode_large_mode_item(const AppConfig& cfg, FileLogger& logger,
     return failed;
   }
 
-  const auto required_memory = estimate.bytes;
+  const auto required_memory = estimate.decode_bytes;
   if (resource_plan.memory_limit_bytes > 0 && required_memory > resource_plan.memory_limit_bytes) {
-    failed.message = awj::message_format("AOM Grid 预估工作集 {} 超过内存预算 {}。",
-        "AOM Grid working set {} exceeds budget {}.",
+    failed.message = awj::message_format("AOM Grid 解码内存 {} 超过内存预算 {}。",
+        "AOM Grid decode memory {} exceeds budget {}.",
         format_size(required_memory), format_size(resource_plan.memory_limit_bytes));
     return failed;
   }
@@ -1540,7 +1540,7 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
       if (cfg.output_format != OutputFormat::avif) {
         return awj::compat::unexpected{awj::message("Studio 大图 worker 仅支持 AVIF 输出。", "The large image worker accepts only one input.")};
       }
-      const auto memory_status = cfg.unlock_memory_limit || cfg.memory_limit_bytes != 0
+      const auto memory_status = cfg.memory_unlocked() || cfg.memory_limit_bytes != 0
           ? MemoryStatus{} : current_memory_status();
       const auto resolved_memory_limit = checked_effective_memory_limit(cfg, memory_status);
       if (!resolved_memory_limit) return awj::compat::unexpected{resolved_memory_limit.error()};
@@ -1734,7 +1734,7 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
       });
     }
 
-    const auto memory_status = cfg.unlock_memory_limit || cfg.memory_limit_bytes != 0
+    const auto memory_status = cfg.memory_unlocked() || cfg.memory_limit_bytes != 0
         ? MemoryStatus{} : current_memory_status();
     const auto resolved_memory_limit = checked_effective_memory_limit(cfg, memory_status);
     if (!resolved_memory_limit) return awj::compat::unexpected{resolved_memory_limit.error()};
@@ -1762,7 +1762,7 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
     }
     if (stop_token.stop_requested()) return canceled_preflight(files.size());
     auto work = pipeline_detail::build_work_groups(cfg, classified->ordinary,
-        classified->large_mode, configured_memory_limit);
+        {}, configured_memory_limit);
     if (!work) return awj::compat::unexpected{work.error()};
     const auto typical_bytes = classified->ordinary.empty()
         ? pipeline_detail::largest_large_mode_working_set(classified->large_mode, cfg, configured_memory_limit)
@@ -1772,8 +1772,8 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
         .file_count = pipeline_detail::count_to_int_saturated(std::max<std::size_t>(1, work->size())),
         .memory_limit_bytes = configured_memory_limit,
         .estimated_bytes_per_file = typical_bytes});
-    const int worker_slots = std::min(resource_plan.global_thread_budget,
-        pipeline_detail::count_to_int_saturated(work->size()));
+    const int worker_slots = std::max(classified->large_mode.empty() ? 0 : 1,
+        std::min(resource_plan.global_thread_budget, pipeline_detail::count_to_int_saturated(work->size())));
     pipeline_detail::best_effort([&] {
       emit_progress(
           progress,
@@ -1876,12 +1876,29 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
         results, progress, stop_token);
     worker_failures += execution.worker_failures;
 
+    // encode_work_groups joins all workers before returning. An exclusive
+    // phase is required even when memory admission has been disabled.
+    for (const auto& item : classified->large_mode) {
+      if (stop_token.stop_requested()) break;
+      auto one = pipeline_detail::build_work_groups(cfg, {},
+          std::span<const BatchLargeImageItem>{&item, 1}, configured_memory_limit);
+      if (!one) return awj::compat::unexpected{one.error()};
+      const auto exclusive = plan_resources(ResourcePlanRequest{
+          .automatic_thread_budget = resource_plan.global_thread_budget,
+          .file_count = 1, .memory_limit_bytes = configured_memory_limit});
+      worker_failures += pipeline_detail::encode_work_groups(
+          cfg, logger, exclusive, *one, *recycle_plan, files.size(), completed,
+          results, progress, stop_token).worker_failures;
+    }
+
     const bool canceled = stop_token.stop_requested();
     pipeline_detail::mark_unstarted_results(results, canceled,
                                             worker_failures > 0);
 
     std::uintmax_t original_total = 0;
     std::unordered_map<PathText, std::uintmax_t> final_output_sizes;
+    // Result rows stay in input order. For overwrite, the last Grid result
+    // wins even when it precedes an ordinary image in that order.
     bool original_total_incomplete = false;
     bool output_total_incomplete = false;
     std::size_t ok_count = 0;
@@ -1898,8 +1915,14 @@ awj::compat::expected<BatchSummary, std::string> run_batch(
         }
         if (!output_total_incomplete) {
           try {
-            final_output_sizes[normalized_lower_path_key(result.output_path)] =
-                result.output_bytes;
+            auto key = normalized_lower_path_key(result.output_path);
+            if (cfg.collision_mode == CollisionMode::overwrite && !classified->large_mode.empty()) {
+              std::error_code ec;
+              const auto size = std::filesystem::file_size(result.output_path, ec);
+              final_output_sizes[std::move(key)] = ec ? result.output_bytes : size;
+            } else {
+              final_output_sizes[std::move(key)] = result.output_bytes;
+            }
           } catch (const std::bad_alloc&) {
             output_total_incomplete = true;
           } catch (const std::length_error&) {

@@ -713,6 +713,8 @@ class WebPImageEncoder final : public ImageEncoder {
         auto converted = convert_image_pixels(image, request, stop_token, settings.resources);
         if (!converted) return awj::compat::unexpected{converted.error()};
         auto normalized = settings; normalized.tone_map_to_sdr_pixels = false;
+        settings.release_pixels(image);
+        if (settings.consumable == &image) normalized.consumable = &*converted;
         return encode(*converted, normalized, stop_token);
       }
       if (stop_token.stop_requested()) {
@@ -800,6 +802,8 @@ class WebPImageEncoder final : public ImageEncoder {
       if (stop_token.stop_requested()) {
         return awj::compat::unexpected{"任务已取消。"};
       }
+      // Imported RGBA is owned by WebPPicture. Native YUV remains borrowed.
+      if (!is_yuv_format(image.pixel_format)) settings.release_pixels(image);
       if (WebPEncode(&config, &picture.picture) == 0) {
         if (writer.error != nullptr) {
           return awj::compat::unexpected{writer.error};
@@ -810,6 +814,7 @@ class WebPImageEncoder final : public ImageEncoder {
         return awj::compat::unexpected{"任务已取消。"};
       }
 
+      settings.release_pixels(image);
       if (writer.error != nullptr) {
         return awj::compat::unexpected{writer.error};
       }

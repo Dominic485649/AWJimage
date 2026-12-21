@@ -38,6 +38,7 @@ export component ParameterForm inherits VerticalLayout {
     in-out property <string> scale-percent-text;
     in-out property <string> max-width-text;
     in-out property <string> memory-limit-text;
+    in-out property <int> disk-spill-index;
     in property <bool> unlock-memory-limit;
     callback open-preset-editor();
     callback open-preset-delete-confirmation();
@@ -281,16 +282,31 @@ export component ParameterForm inherits VerticalLayout {
         spacing: 10px;
         cross-axis-alignment: center;
         Text { text: @tr("内存"); width: 88px; wrap: word-wrap; color: root.text-body; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-        LineEdit { accessible-label: @tr("内存限制"); text <=> root.memory-limit-text; placeholder-text: @tr("例如 4（单位 GiB）"); input-type: number; enabled: !root.running && !root.unlock-memory-limit; width: root.parameter-control-width; height: root.parameter-control-height; }
+        LineEdit { accessible-label: @tr("内存限制"); text <=> root.memory-limit-text; placeholder-text: @tr("例如 4（单位 GiB）"); input-type: number; enabled: !root.running; width: root.parameter-control-width; height: root.parameter-control-height; }
         ParamHint {
             horizontal-stretch: 1;
-            lead: root.unlock-memory-limit ? @tr("当前会话已解除预算") : @tr("留空 = 自动");
+            lead: root.memory-limit-text != "" ? @tr("手动值优先") : root.unlock-memory-limit ? @tr("当前会话已解除预算") : @tr("留空 = 自动");
             lead-color: root.hint-cyan;
             accent: root.unlock-memory-limit
                 ? (root.menu-mode ? @tr("新会话沿用菜单预算") : @tr("保留手动值"))
                 : @tr("min(总内存 80%, 可用 50%)");
             accent-color: root.hint-blue;
             detail: @tr("自动模式根据可用内存安排并行任务。手动输入以 GiB 为单位，实际内存占用可能超过预算。设置中解除预算只对当前会话生效。");
+            detail-color: root.text-muted;
+        }
+    }
+
+    if root.format-index == 0 && (!root.menu-mode || root.full-menu-parameters): HorizontalLayout {
+        min-height: 64px;
+        spacing: 10px;
+        cross-axis-alignment: center;
+        Text { text: @tr("磁盘暂存"); width: 88px; color: root.text-body; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+        SoftComboBox { accessible-name: @tr("磁盘暂存"); viewport-height: root.window-height; close-generation: root.combo-close-generation; popup-requested => { root.combo-popup-requested(); } popup-finished => { root.combo-popup-finished(); } model: [{ text: @tr("自动"), enabled: true }, { text: @tr("拒绝"), enabled: true }, { text: @tr("强制"), enabled: true }]; current-index <=> root.disk-spill-index; enabled: !root.running; width: root.parameter-control-width; height: root.parameter-control-height; normal-background: root.combo-bg; hover-background: root.combo-bg-hover; disabled-background: root.combo-bg-disabled; selected-background: root.combo-selected-bg; normal-border: root.combo-border; hover-border: root.combo-border-hover; normal-text: root.text-body; disabled-text: root.text-soft; muted-text: root.text-muted; selected-text: root.text-body; }
+        ParamHint {
+            horizontal-stretch: 1;
+            lead: "AVIF Grid";
+            lead-color: root.hint-cyan;
+            detail: @tr("自动模式仅在 YUV 分配超出预算或内存不足时暂存。拒绝将禁用暂存，强制将始终分段写入磁盘。");
             detail-color: root.text-muted;
         }
     }
@@ -581,6 +597,7 @@ export component ParameterPage inherits Rectangle {
     in-out property <string> scale-percent-text;
     in-out property <string> max-width-text;
     in-out property <string> memory-limit-text;
+    in-out property <int> disk-spill-index;
     in property <bool> unlock-memory-limit;
     callback open-preset-editor();
     callback open-preset-delete-confirmation();
@@ -658,6 +675,7 @@ export component ParameterPage inherits Rectangle {
             scale-percent-text <=> root.scale-percent-text;
             max-width-text <=> root.max-width-text;
             memory-limit-text <=> root.memory-limit-text;
+    disk-spill-index <=> root.disk-spill-index;
             unlock-memory-limit: root.unlock-memory-limit;
             panel-bg : root.panel-bg;
             panel-border : root.panel-border;

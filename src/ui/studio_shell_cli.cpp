@@ -166,6 +166,7 @@ awj::shell_context_menu::FormatParams shell_format_params(const MenuFormatParams
       .speed_text = text(params.speed_text),
       .threads_text = text(params.threads_text),
       .memory_limit_text = memory.empty() ? std::wstring{} : memory + L"GiB",
+      .disk_spill_index = params.disk_spill_index,
       .avif_encoder_index = params.avif_encoder_index,
       .color_representation_index = params.color_representation_index,
       .chroma_index = params.chroma_index,

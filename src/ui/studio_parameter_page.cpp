@@ -139,6 +139,7 @@ std::expected<awj::AppConfig, std::string> config_from_menu_params(
   const auto memory = parse_memory_limit_field(params.memory_limit_text);
   if (!memory) return std::unexpected{memory.error()};
   cfg.memory_limit_bytes = *memory;
+  cfg.disk_spill = static_cast<awj::DiskSpill>(params.disk_spill_index);
 
   if (awj::supports_color_selection(format)) {
     cfg.color_representation = awj::color_from_index(format, params.color_representation_index);
@@ -254,6 +255,7 @@ ParameterFormatParams capture_parameter_params_from_ui(const AwjStudio& app) {
       .jxl_jpeg_lossless = app.get_jxl_jpeg_lossless(),
       .threads_text = shared_to_string(app.get_threads_text()),
       .memory_limit_text = shared_to_string(app.get_memory_limit_text()),
+      .disk_spill_index = app.get_disk_spill_index(),
       .menu_strip_metadata = app.get_parameter_menu_strip_metadata(),
       .menu_allow_wic_fallback = app.get_parameter_menu_allow_wic_fallback(),
       .menu_close_on_finish = app.get_parameter_menu_close_on_finish(),
@@ -289,6 +291,7 @@ void apply_parameter_params_to_ui(AwjStudio& app,
   app.set_jxl_jpeg_lossless(params.jxl_jpeg_lossless);
   app.set_threads_text(to_shared(params.threads_text));
   app.set_memory_limit_text(to_shared(params.memory_limit_text));
+  app.set_disk_spill_index(params.disk_spill_index);
   app.set_parameter_menu_strip_metadata(params.menu_strip_metadata);
   app.set_parameter_menu_allow_wic_fallback(params.menu_allow_wic_fallback);
   app.set_parameter_menu_close_on_finish(params.menu_close_on_finish);

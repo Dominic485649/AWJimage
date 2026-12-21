@@ -39,7 +39,6 @@ option(AWJ_ENABLE_STRICT_MSVC_CHECKS "Enable MSVC /W4 and /sdl for project targe
 option(AWJ_ENABLE_NATIVE_RENDERER_TESTS "注册需要桌面和 GPU 的真实 Winit/Skia 回归" OFF)
 option(AWJ_ENABLE_X64_V3 "Enable x64-v3/AVX2 code generation for project targets in Release builds" OFF)
 option(AWJ_ENABLE_JPEGLI "Build Google Jpegli JPGLI codec support into AWJ" ON)
-option(AWJ_PATCH_LIBAVIF_PARALLEL_GRID "Patch pinned libavif to encode simple still color grids in parallel" ON)
 set(AWJ_UPDATE_PUBLIC_KEY_HEX "ebdb1a49b8686f34a5791f7c0f2a0215e4cdc03ad99281e5bf8606cb62fcf1b1" CACHE STRING
     "Ed25519 update-manifest public key as 64 lowercase hexadecimal characters")
 set(AWJ_UPDATE_ROOT_RECOVERY_A_PUBLIC_KEY_HEX "652b506c2fbd71d75ae48cca3d0196cd5914605dd811c1a2b786c6bbd259f05f" CACHE STRING
@@ -560,25 +559,18 @@ endif()
 set(AVIF_BUILD_APPS OFF CACHE BOOL "" FORCE)
 set(AVIF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(AVIF_ENABLE_WERROR OFF CACHE BOOL "" FORCE)
-set(AWJ_LIBAVIF_PATCH_COMMAND)
-if(AWJ_PATCH_LIBAVIF_PARALLEL_GRID)
-    set(AWJ_LIBAVIF_PATCH_COMMAND
-        PATCH_COMMAND ${CMAKE_COMMAND}
-            "-DSOURCE_DIR=<SOURCE_DIR>"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_libavif_parallel_grid.cmake")
-endif()
+# Migrate both fresh and previously patched checkouts to the locked base.
+# serial_grid.cmake then removes the historical parallel implementation
+# from the compiled source without mutating the cache's pinned hash.
 FetchContent_Declare(libavif
     GIT_REPOSITORY ${AWJ_LIBAVIF_GIT_REPOSITORY}
     GIT_TAG ${AWJ_LIBAVIF_GIT_TAG}
-    UPDATE_DISCONNECTED TRUE
-    ${AWJ_LIBAVIF_PATCH_COMMAND})
+    UPDATE_DISCONNECTED TRUE)
 FetchContent_MakeAvailable(libavif)
 # 本地锁定源码覆盖不会执行 FetchContent 的 PATCH_COMMAND，仍需验证并迁移幂等补丁。
-if(AWJ_PATCH_LIBAVIF_PARALLEL_GRID)
-    execute_process(COMMAND ${CMAKE_COMMAND} "-DSOURCE_DIR=${libavif_SOURCE_DIR}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_libavif_parallel_grid.cmake"
-        COMMAND_ERROR_IS_FATAL ANY)
-endif()
+execute_process(COMMAND ${CMAKE_COMMAND} "-DSOURCE_DIR=${libavif_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_libavif_parallel_grid.cmake"
+    COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${libavif_SOURCE_DIR}
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_libavif_animation_budget.cmake"
     RESULT_VARIABLE AWJ_AVIF_ANIMATION_PATCH_RESULT)
@@ -606,6 +598,8 @@ execute_process(COMMAND ${CMAKE_COMMAND} "-DSOURCE_DIR=${libavif_SOURCE_DIR}"
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_libavif_prescaled_layers.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/libavif-prescaled-768b3dfe.patch")
+
+include(cmake/serial_grid.cmake)
 
 # ISO 21496-1 JPEG, using the pinned libultrahdr numerical/container engine.
 # Write switches alone do not disable the upstream decoder's XMP fallback.
@@ -1010,6 +1004,9 @@ target_include_directories(awj_jxl_gainmap_support PRIVATE "${awj_jxl_gainmap_so
 target_link_libraries(awj_jxl_gainmap_support PUBLIC JXL::jxl)
 
 add_library(awj_native_codecs STATIC)
+if(AWJ_GRID_STATIC_AOM)
+    target_compile_definitions(awj_native_codecs PRIVATE AWJ_GRID_STATIC_AOM=1)
+endif()
 avif_enable_common_options(awj_native_codecs)
 target_link_libraries(awj_native_codecs PUBLIC
     awj_base
@@ -1548,15 +1545,11 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_BINARY_DIR}/results/thread-budget/avif")
     add_test(NAME webp_thread_budget COMMAND awj_webp_codec_tests --thread-budget-only
         "${CMAKE_CURRENT_BINARY_DIR}/results/thread-budget/webp")
-    add_test(NAME grid_wave_budget COMMAND "${CMAKE_COMMAND}"
-        "-DLIBAVIF_SOURCE_DIR=${libavif_SOURCE_DIR}"
-        "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/results/grid-wave-budget"
-        "-DC_COMPILER=${CMAKE_C_COMPILER}"
-        "-DPROBE_GENERATOR=${CMAKE_GENERATOR}"
-        "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
-        "-DPROBE_CONFIG=$<CONFIG>"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/grid_wave_budget_tests.cmake")
-    set_tests_properties(animation_thread_budget avif_thread_budget webp_thread_budget grid_wave_budget
+    add_test(NAME grid_serial_budget COMMAND "${CMAKE_COMMAND}"
+        "-DSERIAL_SOURCE=${CMAKE_CURRENT_BINARY_DIR}/awj-grid/write.c"
+        "-DAOM_SOURCE=${CMAKE_CURRENT_BINARY_DIR}/awj-grid/codec_aom.c"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/grid_serial_tests.cmake")
+    set_tests_properties(animation_thread_budget avif_thread_budget webp_thread_budget grid_serial_budget
         PROPERTIES TIMEOUT 240 LABELS "thread-budget")
     add_test(NAME update_model_core COMMAND awj_update_model_tests)
     add_test(NAME update_manifest_security COMMAND awj_update_manifest_tests)

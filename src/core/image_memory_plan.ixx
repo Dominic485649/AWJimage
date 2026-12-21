@@ -153,7 +153,7 @@ ImageMemoryEstimate estimated_regular_memory(ImageDimensions dimensions, const A
           add(dimensions.source_icc_bytes, sizeof(ImagePlane) + 64)) : 0;
   // 可选缓存仅在已解析的会话预算内规划；不足时报告串行最低需求，
   // 只有最低需求也不足才可在解码前拒绝。
-  if (!memory_budget || cfg.unlock_memory_limit) memory_budget = UINT64_MAX;
+  if (!memory_budget || cfg.memory_unlocked()) memory_budget = UINT64_MAX;
   e.prepare_bytes = add(common, fixed);
   if (!resolved && geometry->changes()) {
     const auto live = add(add(common, resized_source), fixed);
@@ -197,6 +197,18 @@ ImageMemoryEstimate estimated_regular_memory(ImageDimensions dimensions, const A
         lossless_layer = lossless_layer || layer.quality.value_or(0) >= 100 || layer.alpha_quality.value_or(0) >= 100;
       workspace = avif_codec_workspace_bytes(padded, padded_planes, cfg.max_jobs, depth,
           target_hdr, cfg.speed.value_or(5) <= 3 || lossless_layer);
+      if (grid) {
+        auto layout = plan_grid({.width = target.width, .height = target.height,
+            .clamped_padding_enabled = cfg.experimental_clamped_grid_padding});
+        if (layout) {
+          const auto w = (layout->tile_width + 63ull) & ~63ull;
+          const auto h = (layout->tile_height + 63ull) & ~63ull;
+          const auto cell_planes = pixel_detail::destination_pixel_bytes(w, h, conversion,
+              possible_alpha ? AlphaMode::straight : AlphaMode::none);
+          workspace = avif_codec_workspace_bytes(w * h, cell_planes, cfg.max_jobs, depth,
+              target_hdr, cfg.speed.value_or(5) <= 3 || lossless_layer);
+        }
+      }
       output_bound = add(padded_planes, 64 * 1024);
       e.profile = grid ? "v2-avif-grid" : dual ? "v2-avif-gain-map" :
           cfg.avif_layers.enabled() ? "v2-avif-layered" : "v2-avif-planes";
@@ -290,7 +302,6 @@ ImageMemoryEstimate estimated_regular_memory(ImageDimensions dimensions, const A
   e.codec_workspace_bytes = workspace;
   e.output_capacity_bytes = output_bound;
   encoder_live = add(encoder_live, add(destination, dual_storage));
-  if (grid) encoder_live = add(encoder_live, multiply(padded, 8));
   e.prepare_bytes = std::max(e.prepare_bytes, add(add(encoder_live, dual_compute), fixed));
   e.mandatory_bytes = add(add(encoder_live, fixed), resolved ? e.visual_reference_bytes : 0);
   // libavif/各 codec 的完整码流和返回副本可能在 codec 状态释放前共存，不能假设互斥。

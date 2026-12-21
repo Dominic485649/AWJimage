@@ -28,6 +28,7 @@ import awj.gain_map;
 import awj.image;
 import awj.hdr_tonemap;
 import awj.large_image_plan;
+import awj.pixel_conversion;
 import awj.resource_planner;
 
 namespace {
@@ -403,13 +404,13 @@ int verify_avif_matrix(const awj::EncodedImage& encoded, int expected_matrix) {
 }
 
 int verify_thread_budget_policy() {
-  for (const int threads : {1, 2, 8}) {
+  for (const int threads : {1, 4, 12}) {
     if (awj::avif_aom_detail::codec_thread_count(threads) != threads)
       return fail("AVIF changed the resolved auto/explicit thread budget.");
     const awj::ResourcePlan single{.file_parallelism = 1,
         .encoder_threads_per_file = threads, .global_thread_budget = threads};
     for (const std::size_t cells : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{9}}) {
-      const int expected = cells < 1 ? 1 : cells < static_cast<std::size_t>(threads) ? static_cast<int>(cells) : threads;
+      const int expected = 1;
       if (awj::avif_aom_detail::grid_tile_prepare_thread_count(cells, single) != expected)
         return fail("Grid preparation did not use the file's normalized CPU share.");
     }
@@ -417,7 +418,7 @@ int verify_thread_budget_policy() {
     // concurrent-file split merely because encoder_threads_per_file is larger.
     const awj::ResourcePlan shared{.file_parallelism = 2,
         .encoder_threads_per_file = threads, .global_thread_budget = threads};
-    const int share = threads / 2 < 1 ? 1 : threads / 2;
+    const int share = 1;
     if (awj::avif_aom_detail::grid_tile_prepare_thread_count(9, shared) != share)
       return fail("Grid preparation oversubscribed concurrent files.");
   }
@@ -425,9 +426,9 @@ int verify_thread_budget_policy() {
       awj::avif_aom_detail::codec_thread_count(-2) != 1 ||
       awj::avif_aom_detail::codec_thread_count(129) != 128 ||
       awj::avif_aom_detail::grid_tile_prepare_thread_count(4,
-          awj::ResourcePlan{.file_parallelism = 2, .encoder_threads_per_file = 4, .global_thread_budget = 4}) != 2 ||
+          awj::ResourcePlan{.file_parallelism = 2, .encoder_threads_per_file = 4, .global_thread_budget = 4}) != 1 ||
       awj::avif_aom_detail::grid_tile_prepare_thread_count(std::numeric_limits<std::size_t>::max(),
-          awj::ResourcePlan{.encoder_threads_per_file = 256, .global_thread_budget = 256}) != 128)
+          awj::ResourcePlan{.encoder_threads_per_file = 256, .global_thread_budget = 256}) != 1)
     return fail("AVIF lower/upper thread limits or Grid preparation normalization changed.");
   return 0;
 }
@@ -1120,6 +1121,76 @@ int main(int argc, char** argv) {
       grid_encoded->diagnostics.integration_mode != "libavif-grid" ||
       grid_encoded->diagnostics.encoder_threads != 2) {
     return fail(grid_encoded ? "AOM grid diagnostics invalid." : grid_encoded.error());
+  }
+
+  for (int depth : {8, 10, 12}) {
+    for (auto chroma : {awj::ChromaMode::yuv444, awj::ChromaMode::yuv422, awj::ChromaMode::yuv420}) {
+      auto trial = settings(depth, chroma, awj::AvifEncoderMode::aom);
+      trial.avif_grid_plan = awj::GridPlan{.cols = 2, .rows = 2, .tile_width = 96, .tile_height = 96,
+          .padded_width = 192, .padded_height = 192, .uses_padding = true};
+      trial.resources = {.file_parallelism = 1, .encoder_threads_per_file = 4, .global_thread_budget = 4};
+      trial.alpha_policy = awj::AlphaModePolicy::force;
+      trial.source_has_alpha_channel = true;
+      trial.encoder_supports_alpha = true;
+      trial.applied_alpha = "kept";
+      auto source = make_grid_test_image(174, 178);
+      source.alpha_mode = awj::AlphaMode::straight;
+      source.planes[0].bytes[3] = std::byte{80};
+      const awj::PixelConversionRequest request{
+          .format = chroma == awj::ChromaMode::yuv444 ? awj::PixelFormat::yuv444 :
+                    chroma == awj::ChromaMode::yuv422 ? awj::PixelFormat::yuv422 : awj::PixelFormat::yuv420,
+          .bit_depth = depth};
+      auto whole = awj::convert_image_pixels(source, request);
+      if (!whole) return fail(whole.error());
+      for (std::size_t y = 0; y < source.height; y += 64) {
+        auto strip = awj::convert_image_pixels(source, request, {}, {}, nullptr, y,
+            std::min<std::size_t>(64, source.height - y));
+        if (!strip || strip->planes.size() != 4) return fail("Grid band conversion failed.");
+        for (std::size_t c = 0; c < strip->planes.size(); ++c) {
+          const auto first = (c == 1 || c == 2) && chroma == awj::ChromaMode::yuv420 ? y / 2 : y;
+          const auto& band = strip->planes[c];
+          if (std::memcmp(whole->planes[c].bytes.data() + first * whole->planes[c].stride,
+                          band.bytes.data(), band.bytes.size()))
+            return fail("Grid band did not match the full YUVA plane.");
+        }
+      }
+      auto memory = aom->encode(source, trial);
+      if (!memory) return fail(memory.error());
+      trial.disk_spill = awj::DiskSpill::force;
+      auto staged = aom->encode(source, trial);
+      if (!staged) return fail(staged.error());
+      if (staged->encoded.bytes != memory->encoded.bytes || staged->diagnostics.integration_mode != "libavif-grid-disk")
+        return fail("Grid staging changed encoded samples or metadata.");
+      if (depth == 10 && chroma == awj::ChromaMode::yuv444) {
+        // A finite allocation limit can reject the full YUV upfront. Use
+        // a separate multi-cell fixture below for successful AOM admission.
+        trial.resources.memory_limit_bytes = 300000;
+        trial.disk_spill = awj::DiskSpill::deny;
+        if (aom->encode(source, trial)) return fail("Grid deny exceeded the allocation limit.");
+        trial.disk_spill = awj::DiskSpill::automatic;
+        trial.resources.memory_limit_bytes = 0;
+        trial.consumable = &source;
+        auto retried = aom->encode(source, trial);
+        if (!retried || retried->encoded.bytes != memory->encoded.bytes || !source.planes.empty())
+          return fail(retried ? "Grid Auto ownership or bytes mismatch." : retried.error());
+      }
+    }
+  }
+
+  {
+    auto trial = settings(10, awj::ChromaMode::yuv444, awj::AvifEncoderMode::aom);
+    trial.speed = 10;
+    trial.alpha_policy = awj::AlphaModePolicy::off;
+    trial.avif_grid_plan = awj::GridPlan{.cols = 12, .rows = 12, .tile_width = 256, .tile_height = 256,
+        .padded_width = 3072, .padded_height = 3072};
+    trial.resources = {.file_parallelism = 1, .encoder_threads_per_file = 1, .global_thread_budget = 1,
+                       .memory_limit_bytes = 64ull << 20};
+    trial.disk_spill = awj::DiskSpill::automatic;
+    auto source = make_grid_test_image(3072, 3072);
+    trial.consumable = &source;
+    const auto encoded = aom->encode(source, trial);
+    if (!encoded || !source.planes.empty() || encoded->diagnostics.integration_mode != "libavif-grid-disk")
+      return fail(encoded ? "Auto failed to stage at the YUV allocation boundary." : encoded.error());
   }
 
   auto alpha_settings = settings(8, awj::ChromaMode::auto_keep,

@@ -314,7 +314,7 @@ awj_status convert(awj_context& context, Operation operation, const awj_conversi
   config.max_jobs = std::min(config.max_jobs, static_cast<int>(context.options.max_threads));
   const auto budget = context.options.memory_budget_bytes;
   const bool unlock_input = config.unlock_max_input_file_bytes || config.unlock_memory_limit;
-  config.memory_limit_bytes = config.unlock_memory_limit || !config.memory_limit_bytes
+  config.memory_limit_bytes = !config.memory_limit_bytes
       ? budget : std::min(config.memory_limit_bytes, budget);
   config.unlock_memory_limit = false;
   config.unlock_max_input_file_bytes = unlock_input;

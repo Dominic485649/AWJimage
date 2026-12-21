@@ -3,6 +3,18 @@ module;
 #include "avif_worker_failure.h"
 #include "../core/hdr_cost.h"
 
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -782,7 +794,10 @@ awj::compat::expected<RgbSource, std::string> rgb_source_for_encode(
     const NativeEncodeSettings& settings,
     int bit_depth);
 
+#include "avif_grid_spill.inc"
+
 struct GridTileContext {
+  GridSpill* spill{};
   const ImageBuffer* image{};
   const ImagePlane* plane{};
   const NativeEncodeSettings* settings{};
@@ -823,7 +838,7 @@ awj::compat::expected<AvifImage, std::string> prepare_grid_tile(
     const GridTileContext& context,
     std::size_t tile_index,
     awj::compat::stop_token stop_token) {
-  if (context.image == nullptr || context.plane == nullptr ||
+  if (context.image == nullptr || (!context.spill && context.plane == nullptr) ||
       context.settings == nullptr || context.plan == nullptr) {
     return awj::compat::unexpected{"AVIF grid tile 上下文无效。"};
   }
@@ -831,7 +846,6 @@ awj::compat::expected<AvifImage, std::string> prepare_grid_tile(
     return awj::compat::unexpected{stopped.error()};
   }
   const auto& image = *context.image;
-  const auto& plane = *context.plane;
   const auto& settings = *context.settings;
   const auto& plan = *context.plan;
   const auto cols = static_cast<std::size_t>(plan.cols);
@@ -851,15 +865,20 @@ awj::compat::expected<AvifImage, std::string> prepare_grid_tile(
   }
   const auto tile_width = std::min<std::size_t>(plan.tile_width, image.width - src_x);
   const auto tile_height = std::min<std::size_t>(plan.tile_height, image.height - src_y);
-  if (is_yuv_format(image.pixel_format)) {
-    auto view = yuv_plane_view(image);
-    if (!view) return awj::compat::unexpected{view.error()};
-    auto tile = AvifImage{avifImageCreateEmpty()};
+  if (context.spill || is_yuv_format(image.pixel_format)) {
+    auto tile = AvifImage{avifImageCreate(static_cast<uint32_t>(tile_width),
+        static_cast<uint32_t>(tile_height), context.bit_depth, context.pixel_format)};
     if (!tile) return awj::compat::unexpected{"无法创建 Grid YUV view。"};
     const avifCropRect crop{static_cast<std::uint32_t>(src_x), static_cast<std::uint32_t>(src_y),
         static_cast<std::uint32_t>(tile_width), static_cast<std::uint32_t>(tile_height)};
-    const auto result = avifImageSetViewRect(tile.get(), &*view, &crop);
-    if (result != AVIF_RESULT_OK) return awj::compat::unexpected{std::string{"Grid YUV view 失败: "} + avifResultToString(result)};
+    if (context.spill) {
+      context.spill->bind(*tile, tile_index);
+    } else {
+      auto view = yuv_plane_view(image);
+      if (!view) return awj::compat::unexpected{view.error()};
+      const auto result = avifImageSetViewRect(tile.get(), &*view, &crop);
+      if (result != AVIF_RESULT_OK) return awj::compat::unexpected{std::string{"Grid YUV view 失败: "} + avifResultToString(result)};
+    }
     apply_color_settings(*tile, settings, context.applied_chroma, context.lossless);
     auto metadata = tile_index == 0 ? apply_avif_metadata(*tile, image, settings)
         : apply_icc_and_content_light_metadata(*tile, image, settings);
@@ -867,6 +886,7 @@ awj::compat::expected<AvifImage, std::string> prepare_grid_tile(
     if (auto gain = attach_grid_gain_map(*tile, context.gain_map, crop, gain_map_divisor(context.settings->gain_map)); !gain) return awj::compat::unexpected{gain.error()};
     return tile;
   }
+  const auto& plane = *context.plane;
   if (src_x > std::numeric_limits<std::size_t>::max() / 4 ||
       src_y > std::numeric_limits<std::size_t>::max() / plane.stride) {
     return awj::compat::unexpected{"AVIF grid tile 偏移过大。"};
@@ -926,15 +946,8 @@ awj::compat::expected<AvifImage, std::string> prepare_grid_tile(
   return tile;
 }
 
-int grid_tile_prepare_thread_count(std::size_t tile_count,
-                                   const ResourcePlan& resources) noexcept {
-  if (tile_count <= 1) {
-    return 1;
-  }
-  // resources describes concurrent files, not cells. Split only this file's
-  // normalized share; auto/explicit-N resolution belongs to the caller.
-  const int budget = codec_thread_count(per_file_thread_budget(resources));
-  return static_cast<int>(std::min<std::size_t>(tile_count, static_cast<std::size_t>(budget)));
+int grid_tile_prepare_thread_count(std::size_t, const ResourcePlan&) noexcept {
+  return 1;
 }
 
 awj::compat::expected<void, std::string> prepare_grid_tiles_serial(
@@ -951,79 +964,6 @@ awj::compat::expected<void, std::string> prepare_grid_tiles_serial(
     tile_views[index] = tile_storage[index].get();
   }
   return {};
-}
-
-awj::compat::expected<void, std::string> prepare_grid_tiles_parallel(
-    const GridTileContext& context,
-    std::vector<AvifImage>& tile_storage,
-    std::vector<const avifImage*>& tile_views,
-    int thread_count,
-    awj::compat::stop_token stop_token) {
-  if (thread_count <= 1 || tile_storage.size() <= 1) {
-    return prepare_grid_tiles_serial(context, tile_storage, tile_views, stop_token);
-  }
-
-  using TileFailure = avif_worker::GridTileFailure;
-  std::atomic<std::size_t> next_tile{0};
-  avif_worker::GridTileFailureState failure;
-  std::vector<awj::compat::scoped_worker> workers;
-  try {
-    workers.reserve(static_cast<std::size_t>(thread_count));
-    for (int worker = 0; worker < thread_count; ++worker) {
-      workers.emplace_back([&, policy = encoding_defaults::current_memory_policy()]() noexcept {
-        const encoding_defaults::ScopedMemoryPolicy memory_scope{policy};
-        try {
-          while (failure.reason() == TileFailure::none &&
-                 !stop_token.stop_requested()) {
-            const auto index = next_tile.fetch_add(1, std::memory_order_relaxed);
-            if (index >= tile_storage.size()) return;
-            auto tile = prepare_grid_tile(context, index, stop_token);
-            if (!tile) {
-              // 仅首个失败者写错误文本；swap 不分配，caller 在 join 后才读取。
-              failure.capture(tile.error());
-              return;
-            }
-            tile_storage[index] = std::move(*tile);
-            tile_views[index] = tile_storage[index].get();
-          }
-        } catch (const std::bad_alloc&) {
-          failure.record(TileFailure::memory);
-        } catch (const std::length_error&) {
-          failure.record(TileFailure::length);
-        } catch (const std::exception&) {
-          failure.record(TileFailure::worker);
-        } catch (...) {
-          failure.record(TileFailure::unknown);
-        }
-      });
-    }
-  } catch (const std::bad_alloc&) {
-    workers.clear();
-    return prepare_grid_tiles_serial(context, tile_storage, tile_views, stop_token);
-  } catch (const std::system_error&) {
-    workers.clear();
-    return prepare_grid_tiles_serial(context, tile_storage, tile_views, stop_token);
-  } catch (const std::length_error&) {
-    workers.clear();
-    return prepare_grid_tiles_serial(context, tile_storage, tile_views, stop_token);
-  }
-
-  workers.clear();
-  if (stop_token.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-  const char* message = "AVIF grid tile 准备失败。";
-  switch (failure.reason()) {
-    case TileFailure::none: return {};
-    case TileFailure::tile: {
-      auto error_message = failure.take_error();
-      if (!error_message.empty()) return awj::compat::unexpected{std::move(error_message)};
-      break;
-    }
-    case TileFailure::memory: message = "AVIF grid tile 准备内存不足。"; break;
-    case TileFailure::length: message = "AVIF grid tile 准备尺寸超过运行时限制。"; break;
-    case TileFailure::worker: message = "AVIF grid tile 准备线程异常。"; break;
-    case TileFailure::unknown: message = "AVIF grid tile 准备线程异常：未知异常。"; break;
-  }
-  return awj::compat::unexpected{message};
 }
 
 awj::compat::expected<RgbSource, std::string> rgb_source_for_encode(
@@ -1344,49 +1284,75 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
       .preserve_alpha = avif_aom_detail::preserve_alpha_for_encode(settings)};
   std::optional<ImageBuffer> converted_pixels;
   const auto conversion_started = avif_aom_detail::Clock::now();
-  if (!pixels_match(source_image, conversion)) {
-    auto converted = convert_image_pixels(source_image, conversion, stop_token, settings.resources);
-    if (!converted) return awj::compat::unexpected{converted.error()};
-    converted_pixels = std::move(*converted);
+  avif_aom_detail::GridSpill spill;
+  spill.stop = stop_token;
+  const bool grid = settings.avif_grid_plan.has_value();
+  const bool need_conversion = !pixels_match(source_image, conversion);
+  const auto budget = resource_memory_budget(settings.resources);
+  bool to_disk = grid && settings.disk_spill == DiskSpill::force;
+  if (!to_disk && need_conversion) {
+    const auto bytes = pixel_detail::destination_pixel_bytes(source_image.width,
+        source_image.height, conversion, source_image.alpha_mode);
+    if (grid && hdr_cost::add(pixel_detail::resident_image_bytes(source_image), bytes) > budget) {
+      if (settings.disk_spill == DiskSpill::deny)
+        return awj::compat::unexpected{"AVIF Grid YUV 分配超过内存预算，已拒绝磁盘暂存。"};
+      to_disk = true;
+    } else {
+      bool oom = false;
+      auto converted = convert_image_pixels(source_image, conversion, stop_token, settings.resources, &oom);
+      if (converted) converted_pixels = std::move(*converted);
+      else if (grid && oom && settings.disk_spill == DiskSpill::automatic && !stop_token.stop_requested())
+        to_disk = true;
+      else return awj::compat::unexpected{converted.error()};
+    }
   }
+  if (to_disk) {
+    if (auto staged = spill.stage(source_image, conversion, settings, stop_token); !staged)
+      return awj::compat::unexpected{staged.error()};
+  }
+  if ((to_disk || converted_pixels) && !settings.avif_layers.enabled())
+    settings.release_pixels(source_image);
   const double conversion_seconds = avif_aom_detail::elapsed_seconds(conversion_started);
-  const ImageBuffer& image = converted_pixels ? *converted_pixels : source_image;
-  const ImagePlane* input_plane = &image.planes.front();
+  const ImageBuffer& image = spill.description ? *spill.description :
+      converted_pixels ? *converted_pixels : source_image;
+  const ImagePlane* input_plane = to_disk ? nullptr : &image.planes.front();
 
-  avif_aom_detail::AvifEncoder encoder{avifEncoderCreate()};
-  if (!encoder) {
-    return awj::compat::unexpected{"无法创建 libavif encoder。"};
-  }
-  encoder->codecChoice = avif_aom_detail::codec_choice_for(actual_mode);
   const int final_quality = layer_plan->back().quality;
-  encoder->quality = final_quality;
-  encoder->qualityAlpha = final_quality;
-  encoder->qualityGainMap = final_quality;
   const int encoder_speed = std::clamp(settings.speed, 0, 10);
-  encoder->speed = encoder_speed;
-  encoder->keyframeInterval = 1;
   const int total_encoder_threads = avif_aom_detail::codec_thread_count(
       per_file_thread_budget(settings.resources));
-  encoder->maxThreads = total_encoder_threads;
+  avif_aom_detail::AvifEncoder encoder{};
+  const auto init_encoder = [&]() -> awj::compat::expected<void, std::string> {
+    encoder.reset(avifEncoderCreate());
+    if (!encoder) return awj::compat::unexpected{"无法创建 libavif encoder。"};
+    encoder->codecChoice = avif_aom_detail::codec_choice_for(actual_mode);
+    encoder->quality = encoder->qualityAlpha = encoder->qualityGainMap = final_quality;
+    encoder->speed = encoder_speed;
+    encoder->keyframeInterval = 1;
+    encoder->maxThreads = total_encoder_threads;
 
-  const auto set_option = [&](std::string_view key, std::string_view value) -> awj::compat::expected<void, std::string> {
-    const avifResult option_result = avifEncoderSetCodecSpecificOption(
-        encoder.get(), std::string{key}.c_str(), std::string{value}.c_str());
-    if (option_result != AVIF_RESULT_OK) {
-      return awj::compat::unexpected{awj::compat::format("AVIF AOM 设置参数 {}={} 失败: {}",
-                                         key, value,
-                                         avif_aom_detail::avif_error(option_result, encoder.get()))};
-    }
-    return {};
-  };
-  if (auto set = set_option("row-mt", total_encoder_threads > 1 ? "1" : "0"); !set) {
-    return awj::compat::unexpected{set.error()};
-  }
-  if (!lossless && settings.avif_tune_iq) {
-    if (auto set = set_option("color:tune", "iq"); !set) {
+    const auto set_option = [&](std::string_view key, std::string_view value) -> awj::compat::expected<void, std::string> {
+      const avifResult option_result = avifEncoderSetCodecSpecificOption(
+          encoder.get(), std::string{key}.c_str(), std::string{value}.c_str());
+      if (option_result != AVIF_RESULT_OK) {
+        return awj::compat::unexpected{awj::compat::format("AVIF AOM 设置参数 {}={} 失败: {}",
+                                           key, value,
+                                           avif_aom_detail::avif_error(option_result, encoder.get()))};
+      }
+      return {};
+    };
+    if (auto set = set_option("row-mt", total_encoder_threads > 1 ? "1" : "0"); !set) {
       return awj::compat::unexpected{set.error()};
     }
-  }
+    if (!lossless && settings.avif_tune_iq) {
+      if (auto set = set_option("color:tune", "iq"); !set) {
+        return awj::compat::unexpected{set.error()};
+      }
+    }
+
+    return {};
+  };
+  if (auto init = init_encoder(); !init) return awj::compat::unexpected{init.error()};
 
   auto output_holder = avif_aom_detail::make_avif_rw_data();
   if (!output_holder) {
@@ -1525,37 +1491,67 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
       return awj::compat::unexpected{"AVIF grid tile 列表尺寸超过运行时限制。"};
     }
 
-    const avif_aom_detail::GridTileContext tile_context{
-        .image = &image,
-        .plane = input_plane,
-        .settings = &settings,
-        .plan = &plan,
-        .pixel_format = *pixel_format,
-        .applied_chroma = applied_chroma,
-        .lossless = lossless,
-        .bit_depth = bit_depth,
-        .gain_map = gain_map.get()};
-    const int tile_prepare_threads =
-        avif_aom_detail::grid_tile_prepare_thread_count(tile_storage.size(),
-                                                        settings.resources);
-    auto prepared_tiles = avif_aom_detail::prepare_grid_tiles_parallel(
-        tile_context, tile_storage, tile_views, tile_prepare_threads, stop_token);
-    if (!prepared_tiles) {
-      return awj::compat::unexpected{prepared_tiles.error()};
-    }
+    const auto grid_started = avif_aom_detail::Clock::now();
+    for (;;) {
+      if (spill.file) {
+        const auto bytes = spill.cells.front().bytes;
+        if (bytes > budget) return awj::compat::unexpected{"AVIF Grid 单块超过内存预算。"};
+        try { spill.buffer.resize(bytes); }
+        catch (const std::bad_alloc&) { return awj::compat::unexpected{"AVIF Grid 单块内存不足。"}; }
+      }
+      const avif_aom_detail::GridTileContext tile_context{
+          .spill = spill.file ? &spill : nullptr,
+          .image = &image,
+          .plane = input_plane,
+          .settings = &settings,
+          .plan = &plan,
+          .pixel_format = *pixel_format,
+          .applied_chroma = applied_chroma,
+          .lossless = lossless,
+          .bit_depth = bit_depth,
+          .gain_map = gain_map.get()};
+      auto prepared_tiles = avif_aom_detail::prepare_grid_tiles_serial(
+          tile_context, tile_storage, tile_views, stop_token);
+      if (!prepared_tiles) {
+        return awj::compat::unexpected{prepared_tiles.error()};
+      }
 
-    if (auto stopped = avif_aom_detail::stop_if_requested(stop_token); !stopped) {
-      return awj::compat::unexpected{stopped.error()};
+      if (auto stopped = avif_aom_detail::stop_if_requested(stop_token); !stopped) {
+        return awj::compat::unexpected{stopped.error()};
+      }
+#ifdef AWJ_GRID_STATIC_AOM
+      const auto resident = spill.file ? spill.buffer.capacity() : pixel_detail::resident_image_bytes(image);
+      awjGridBegin(budget == UINT64_MAX ? UINT64_MAX : budget - std::min<std::uint64_t>(budget, resident));
+#endif
+      result = awjAddGrid(encoder.get(), plan.cols, plan.rows, tile_views.data(),
+                          &avif_aom_detail::GridSpill::load, &spill);
+#ifdef AWJ_GRID_STATIC_AOM
+      if (awjGridEnd()) result = AVIF_RESULT_OUT_OF_MEMORY;
+#endif
+      if (spill.io_failed) return awj::compat::unexpected{"AVIF Grid 暂存文件读取失败。"};
+      if (result == AVIF_RESULT_OUT_OF_MEMORY && !spill.file &&
+          settings.disk_spill == DiskSpill::automatic && !stop_token.stop_requested()) {
+        encoder.reset();
+        for (auto& tile : tile_storage) tile.reset();
+        if (auto staged = spill.stage(image, conversion, settings, stop_token); !staged)
+          return awj::compat::unexpected{staged.error()};
+        if (converted_pixels) converted_pixels->planes.clear();
+        settings.release_pixels(source_image);
+        input_plane = nullptr;
+        if (auto init = init_encoder(); !init) return awj::compat::unexpected{init.error()};
+        continue;
+      }
+      break;
     }
-    auto substage_started = avif_aom_detail::Clock::now();
-    result = avifEncoderAddImageGrid(
-        encoder.get(), plan.cols, plan.rows,
-        reinterpret_cast<const avifImage* const*>(tile_views.data()),
-        AVIF_ADD_IMAGE_FLAG_SINGLE);
+    auto substage_started = grid_started;
     add_image_seconds =
         avif_aom_detail::elapsed_seconds(substage_started);
     if (auto stopped = avif_aom_detail::stop_if_requested(stop_token); !stopped) {
       return awj::compat::unexpected{stopped.error()};
+    }
+    if (result == AVIF_RESULT_OUT_OF_MEMORY) {
+      if (spill.file) return awj::compat::unexpected{"AVIF Grid 已暂存，但单块编码内存仍然不足或超过预算。"};
+      return awj::compat::unexpected{"AVIF Grid 编码内存不足或超过预算，已拒绝磁盘暂存。"};
     }
     if (result != AVIF_RESULT_OK) {
       return awj::compat::unexpected{awj::compat::format("AVIF grid 编码失败: {}",
@@ -1631,6 +1627,8 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
                                        avif_encoder_mode_name(actual_mode),
                                        avif_aom_detail::avif_error(result, encoder.get()))};
   }
+  settings.release_pixels(source_image);
+  if (converted_pixels) converted_pixels->planes.clear();
   if (output->size == 0 || output->data == nullptr) {
     return awj::compat::unexpected{"AVIF 编码输出为空。"};
   }
@@ -1676,6 +1674,7 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
     diagnostics.applied_hdr_metadata = "iso21496-1-gain-map-hdr-base";
     diagnostics.color_reason += "；保留 HDR 主图与原 SDR/低端呈现，重新编码 ISO 21496-1 Gain Map；整对不宣称逐样本无损";
   }
+  if (spill.file) diagnostics.integration_mode += "-disk";
   diagnostics.speed_mapping = avif_aom_detail::libavif_speed_mapping(actual_mode, encoder_speed);
   diagnostics.encoder_threads = total_encoder_threads;
   diagnostics.avif_layer_count = static_cast<int>(layer_plan->size());

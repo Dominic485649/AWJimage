@@ -55,7 +55,7 @@ Settings live in `AWJ.jsonc` next to the executable. User presets live in `prese
 
 Leave threads blank for automatic scheduling. A manual value limits the whole batch. Auto memory uses the smaller of 80% of total RAM and 50% of currently available RAM. This estimate controls concurrency. Actual usage can exceed it.
 
-When a large file fails, try freeing memory or reducing output dimensions. Lifting the memory budget in Settings lasts for the current session. Physical memory and decoder limits still apply.
+For large AVIF Grid jobs, open Resource limits and choose Auto, Deny or Force under Disk staging. Force writes strips immediately. Make sure the application drive or the system temporary directory has enough space. Clear the manual memory field to use the automatic budget or the session override. Lifting the memory budget in Settings lasts for the current session. Physical memory and decoder limits still apply.
 
 On Windows, VSync is on by default. If windowed VRR is enabled in the driver, try it for one session in PowerShell 7.4 or later.
 

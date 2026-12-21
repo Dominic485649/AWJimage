@@ -26,6 +26,7 @@ struct FormatParams {
   std::wstring speed_text{};
   std::wstring threads_text{};
   std::wstring memory_limit_text{};
+  int disk_spill_index{};
   int avif_encoder_index{};
   int color_representation_index{};
   int chroma_index{};

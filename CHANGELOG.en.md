@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.3 - 2026-12-21
+
+### Large images and resource limits
+
+- AVIF Grid jobs run after regular images. Each cell gets the full thread budget and finishes before the next starts.
+- Disk staging supports Auto, Deny and Force. AWJ converts YUV in strips, reads back one cell at a time and removes temporary files on close.
+- Manual limits take priority over lifting the automatic budget. Decode failures still stop the job. Single-use conversions release input pixels earlier in AVIF, WebP, JXL, JPG and PNG.
+- Includes the SDK interfaces and tests from 1.5.2 with ABI 1.
+
 ## 1.5.2 - 2026-12-20
 
 ### Local SDK build

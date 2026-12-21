@@ -350,6 +350,12 @@ constexpr bool default_allow_wic_fallback_for_platform() noexcept {
 }
 
 // 命令行只负责生成这个配置对象；后面的流水线不会再回头解析 argv。
+enum class DiskSpill { automatic, deny, force };
+
+const wchar_t* disk_spill_name(DiskSpill mode) noexcept {
+  return mode == DiskSpill::deny ? L"deny" : mode == DiskSpill::force ? L"force" : L"auto";
+}
+
 struct AppConfig {
   std::filesystem::path input_path{
       std::wstring{encoding_defaults::default_input_path}};
@@ -385,6 +391,10 @@ struct AppConfig {
        encoding_defaults::default_memory_limit_bytes};
   // Session only: overrides automatic/manual admission without erasing the value.
   bool unlock_memory_limit{false};
+  DiskSpill disk_spill{DiskSpill::automatic};
+  [[nodiscard]] bool memory_unlocked() const noexcept {
+    return unlock_memory_limit && memory_limit_bytes == 0;
+  }
   int encode_timeout_minutes{
       encoding_defaults::default_encode_timeout_minutes};
   bool allow_wic_fallback{default_allow_wic_fallback_for_platform()};
@@ -425,7 +435,7 @@ awj::compat::expected<encoding_defaults::MemoryPolicy, std::string>
 operation_memory_policy(const AppConfig& cfg) {
   const bool input_unlocked = cfg.unlock_memory_limit || cfg.unlock_max_input_file_bytes;
   if (cfg.runtime_memory_policy && cfg.runtime_memory_policy->valid() &&
-      cfg.runtime_memory_policy->unrestricted_memory == cfg.unlock_memory_limit &&
+      cfg.runtime_memory_policy->unrestricted_memory == cfg.memory_unlocked() &&
       cfg.runtime_memory_policy->unrestricted_input == input_unlocked)
     return *cfg.runtime_memory_policy;
   if (!input_unlocked && cfg.studio_input_limit_bytes) {
@@ -434,7 +444,7 @@ operation_memory_policy(const AppConfig& cfg) {
     return encoding_defaults::MemoryPolicy{*cfg.studio_input_limit_bytes, false, false};
   }
   const auto policy = encoding_defaults::system_memory_policy(
-      cfg.unlock_memory_limit, cfg.unlock_max_input_file_bytes);
+      cfg.memory_unlocked(), input_unlocked);
   if (!policy) return awj::compat::unexpected{std::string{encoding_defaults::memory_policy_unavailable_message}};
   return *policy;
 }
@@ -1243,7 +1253,7 @@ awj::compat::expected<void, std::string> validate_config(const AppConfig& cfg) {
   }
   // visual_quality 未设置时 fallback 没有工作可做，因此允许默认值保留；一旦
   // 启用搜索，native backend 才读取该开关。
-  if (!cfg.unlock_memory_limit && cfg.memory_limit_bytes > 0 &&
+  if (cfg.memory_limit_bytes > 0 &&
       cfg.memory_limit_bytes < 64ull * 1024ull * 1024ull) {
     return awj::compat::unexpected{
         awj::message("--memory 不能低于 64MiB；使用 auto 可由程序自动估算。", "Memory must be at least 64MiB. Use auto for an automatic budget.")};
@@ -1800,6 +1810,16 @@ awj::compat::expected<ParseResult, std::string> parse_arguments_impl(
       continue;
     }
 
+    if (lower == L"--disk-spill") {
+      const auto value = require_value(i, args[i]);
+      if (!value) return awj::compat::unexpected{value.error()};
+      if (*value == L"auto") cfg.disk_spill = DiskSpill::automatic;
+      else if (*value == L"deny") cfg.disk_spill = DiskSpill::deny;
+      else if (*value == L"force") cfg.disk_spill = DiskSpill::force;
+      else return awj::compat::unexpected{"--disk-spill auto|deny|force"};
+      continue;
+    }
+
     if (lower == L"--memory") {
       const auto value = require_value(i, args[i]);
       if (!value) {
@@ -2133,6 +2153,7 @@ std::vector<std::wstring> conversion_arguments_from_config(const AppConfig& cfg)
     }
     push(L"--cpu-affinity", std::move(cpus));
   }
+  push(L"--disk-spill", disk_spill_name(cfg.disk_spill));
   push(L"--memory", cfg.memory_limit_bytes == 0 ? L"auto"
       : awj::compat::format(L"{}b", cfg.memory_limit_bytes));
   args.push_back(cfg.unlock_memory_limit ? L"--unlock-memory-limit" : L"--no-unlock-memory-limit");

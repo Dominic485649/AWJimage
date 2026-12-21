@@ -1910,7 +1910,7 @@ class NativeBackend final {
                 std::function<bool(std::uint64_t)> memory_reservation = {},
                 CpuBudgetCallback cpu_budget = {})
       : cfg_{cfg}, logger_{logger}, resources_{normalize_memory_policy_resources(cfg, resources)},
-        reserve_memory_{cfg.unlock_memory_limit ? std::function<bool(std::uint64_t)>{} : std::move(memory_reservation)},
+        reserve_memory_{cfg.memory_unlocked() ? std::function<bool(std::uint64_t)>{} : std::move(memory_reservation)},
         cpu_budget_{std::move(cpu_budget)}, memory_policy_{operation_memory_policy(cfg)} {
     const auto checked = checked_memory_policy_resources(cfg, resources_);
     if (checked) resources_ = *checked;
@@ -2442,6 +2442,8 @@ class NativeBackend final {
     prepared.settings.requested_bit_depth = cfg_.bit_depth;
     if (overrides.avif_grid_plan) {
       prepared.settings.avif_grid_plan = std::move(overrides.avif_grid_plan);
+      prepared.settings.disk_spill = cfg_.disk_spill;
+      if (auto dir = executable_directory()) prepared.settings.spill_root = *dir / ".temp";
     }
     if (cfg_.output_format == OutputFormat::jxl) {
       prepared.settings.jxl_jpeg_lossless_candidate =
@@ -2859,6 +2861,8 @@ class NativeBackend final {
     }
 
 
+    if (effective_image == &decoded.image && !additional_resident_bytes && compressed_bytes)
+      effective_settings.consumable = &decoded.image;
     auto encoded = encoder->encode(*effective_image, effective_settings, stop_token);
     if (encoded) {
       encoded->diagnostics.timing.encode_seconds =
@@ -3154,6 +3158,7 @@ class NativeBackend final {
         return execute_encode(decoded_input->decoded, prepared->encoder.get(),
                               prepared->settings, result.output_path, stop_token, result, image.bytes);
       }();
+      decoded_input->decoded.image.planes.clear();
       if (encoded && encoded->diagnostics.timing.encode_seconds >= 0.0)
         encoded->diagnostics.timing.encode_seconds += previous_encode_seconds;
       if (!encoded) {
@@ -3206,7 +3211,7 @@ class NativeBackend final {
                              NativeEncodeSettings& settings, std::uint64_t compressed,
                              std::uint64_t additional_resident_bytes = 0,
                              const ImageBuffer* visual_reference = nullptr) const {
-    const bool limited = !cfg_.unlock_memory_limit && resources_.memory_limit_bytes != 0;
+    const bool limited = !cfg_.memory_unlocked() && resources_.memory_limit_bytes != 0;
     const auto limit = limited ? (reserve_memory_ ? resources_.memory_limit_bytes : resource_memory_budget(resources_)) : 0;
     if (refresh_cpu_budget() < 1) {
       mark_failed(result, awj::message("计算线程预约已取消，未启动编码。", "CPU reservation canceled before encoding."));
@@ -3225,10 +3230,15 @@ class NativeBackend final {
       settings.resources.file_parallelism = 1;
       estimate = refined_regular_memory(decoded, settings, cfg_, compressed, cache_budget,
           additional_resident_bytes, visual_reference);
+      if (settings.avif_grid_plan) {
+        // Only pre-conversion input must fit here. The exclusive worker
+        // decides on staging at the point of the actual YUV allocation.
+        estimate.bytes = estimate.source_resident_bytes;
+      }
       exceeds_limit = estimate.bytes == UINT64_MAX || (limited && estimate.bytes > limit);
       reserved = !exceeds_limit && (!reserve_memory_ || reserve_memory_(estimate.bytes));
       const int current = per_file_thread_budget(resources_);
-      if (reserved || !cpu_budget_ || cpu_pinned_ || current == 1) break;
+      if (reserved || settings.avif_grid_plan || !cpu_budget_ || cpu_pinned_ || current == 1) break;
       if (refresh_cpu_budget(current - 1) < 1) { cpu_canceled = true; break; }
     }
     const auto previous_peak = result.memory_plan.reserved_peak_bytes;
@@ -3255,7 +3265,7 @@ class NativeBackend final {
     settings.resources.encoder_threads_per_file = per_file_thread_budget(resources_);
     settings.resources.file_parallelism = 1;
     settings.resources.memory_limit_bytes = limit;
-    settings.resources.memory_reservation_bytes = limited ? estimate.bytes : 0;
+    settings.resources.memory_reservation_bytes = limited ? (settings.avif_grid_plan ? limit : estimate.bytes) : 0;
     settings.resources.geometry_retained_bytes = hdr_cost::add(
         additional_resident_bytes, estimate.visual_encode_retained_bytes);
     native_backend_detail::log_info_noexcept(logger_, [&] {
