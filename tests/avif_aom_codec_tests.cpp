@@ -184,6 +184,8 @@ awj::ImageBuffer make_scrgb_image() {
 awj::ImageBuffer make_grid_test_image(std::uint32_t width = 128,
                                       std::uint32_t height = 128) {
   awj::ImagePlane plane{.stride = width * 4};
+  // Keep the 64 MiB staging test independent of vector growth policies.
+  plane.bytes.reserve(static_cast<std::size_t>(plane.stride) * height);
   for (std::uint32_t y = 0; y < height; ++y) {
     for (std::uint32_t x = 0; x < width; ++x) {
       plane.bytes.push_back(std::byte{static_cast<unsigned char>((x * 2) & 0xffu)});
