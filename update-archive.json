@@ -1,82 +1,82 @@
 {
   "schema": 2,
-  "sequence": 30,
+  "sequence": 31,
   "key_id": "release-2026",
-  "issued_at": "2026-12-21T19:19:14Z",
+  "issued_at": "2026-12-23T13:30:17Z",
   "expires_at": "2027-02-18T16:47:02Z",
   "entries": [
     {
-      "version": "1.5.3",
+      "version": "1.5.4",
       "channel": "stable",
-      "published_at": "2026-12-21T19:19:14Z",
-      "release_url": "https://github.com/Dominic485649/AWJimage/releases/tag/1.5.3",
+      "published_at": "2026-12-23T13:30:17Z",
+      "release_url": "https://github.com/Dominic485649/AWJimage/releases/tag/1.5.4",
       "minimum_updater_version": "1.0.13",
       "revoked": false,
       "assets": {
         "windows_x64_archive": {
           "archive": {
-            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Win.7z",
-            "size": 16669766,
-            "sha256": "9aefef0c5d380ecf19206b5adf1ce88e84a44853816c7655465efbe1e029af8e"
+            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
+            "size": 16688464,
+            "sha256": "c5982a3e36bae6c5f5785e16604204148cb47662860041a3b727fac37c24e8c1"
           },
           "members": [
             {
               "path": "AWJ.com",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Win.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
               "size": 23724544,
               "sha256": "9bc3c50ed6befc6c85d1621d590b99122c0fee350ad90625c26b800a97c8dc87"
             },
             {
               "path": "AWJ.exe",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Win.7z",
-              "size": 30554112,
-              "sha256": "18b2d47300d85170e6f744f2d27bfb4d0c9fb1068444441964efecda336c0e86"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
+              "size": 30642688,
+              "sha256": "b08f664e8cb1dca61720bc02ce4998b06211388e5157488f7a76b14107ff9a88"
             },
             {
               "path": "LICENSE",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Win.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
               "size": 35184,
               "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75"
             },
             {
               "path": "NOTICE.txt",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Win.7z",
-              "size": 198775,
-              "sha256": "a7e33f8111735e1fedfbd0bf4db5e2f25d9814a9438df115d6b10fc59d22a3a9"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
+              "size": 198928,
+              "sha256": "0166919f8fd0d8c53331374119c2176c0644611c5892c445930a982c7d384bbe"
             }
           ]
         },
         "linux_x64_archive": {
           "archive": {
-            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Linux.7z",
-            "size": 21466338,
-            "sha256": "4350f342348dd58c4290933643badb89e10f2e6b9f7d7f6d2ec954258cb33723"
+            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Linux.7z",
+            "size": 21502033,
+            "sha256": "5c2528a644a4fe90d7c2018de62c918c255ec473aef51a2017f530b480827c00"
           },
           "members": [
             {
               "path": "AWJ",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Linux.7z",
-              "size": 76895160,
-              "sha256": "7da046f34314c9f436e4a178530363d069ab73bcb7fd8fc6380285dc19f19d70"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Linux.7z",
+              "size": 77069240,
+              "sha256": "9c0f7beab51a738c9130d763603aa992ec6b0aa1890c07d387d7768485fccf0c"
             },
             {
               "path": "LICENSE",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Linux.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Linux.7z",
               "size": 35184,
               "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75"
             },
             {
               "path": "NOTICE.txt",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.3/AWJ_Linux.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Linux.7z",
               "size": 197118,
-              "sha256": "ceca470ce16b26670fbd253a324ee0eabb26791a0a141f5dcba7031184c4d4b7"
+              "sha256": "5652c34ff12b6d5a6ab4d6a1c9a529733f95ad8511ec4d79090389454d88308c"
             }
           ]
         }
       },
       "changelog": {
-        "zh-CN": "### 大图编码和资源限制\n\n- AVIF Grid 图片排在普通任务之后，逐张、逐块编码。当前分块可使用完整线程额度。\n- 资源限制新增「磁盘暂存」，支持自动、拒绝和强制。暂存时分段转换 YUV，只读回当前分块，结束后回收临时文件。\n- 手动预算优先于解除自动预算。解码等前置阶段超过预算仍会失败。缩短 AVIF、WebP、JXL、JPG 和 PNG 转换中间像素的保留时间。\n- 合入 1.5.2 的 SDK 接口和测试，沿用 ABI 1。",
-        "en": "### Large images and resource limits\n\n- AVIF Grid jobs run after regular images. Each cell gets the full thread budget and finishes before the next starts.\n- Disk staging supports Auto, Deny and Force. AWJ converts YUV in strips, reads back one cell at a time and removes temporary files on close.\n- Manual limits take priority over lifting the automatic budget. Decode failures still stop the job. Single-use conversions release input pixels earlier in AVIF, WebP, JXL, JPG and PNG.\n- Includes the SDK interfaces and tests from 1.5.2 with ABI 1."
+        "zh-CN": "### 编码队列\n\n- 新增「筛选」，可按源文件后缀多选格式。「开始转换」和「重试失败」只处理勾选的格式。未勾选的文件仍保留在队列中，重新勾选即可显示。\n- 筛选菜单列出队列中已有的格式，默认全选。`.jpg` 和 `.jpeg` 合并为「JPG」。转换或重试期间不能修改筛选条件。\n- 在表头右键菜单「显示列」中新增「后缀」列，默认隐藏。开启后可单独查看原始后缀，文件名仍完整显示。",
+        "en": "### Encode queue\n\n- Use **Filter** to select one or more input file extensions. **Start converting** and **Retry failed** apply only to the selected formats. Hidden files stay in the queue and reappear when you select their formats again.\n- The filter lists the formats in the queue and selects all of them by default. **JPG** includes both `.jpg` and `.jpeg`. The selection is locked during conversion and retries.\n- Right-click the table header and enable **Extension** under **Show columns** to see the original file extension alongside the full file name. The column is hidden by default."
       }
     }
   ]
