@@ -501,6 +501,15 @@ msgstr "  ·  Succeeded "
 msgid "  ·  失败 "
 msgstr "  ·  Failed "
 
+msgid "筛选"
+msgstr "Filter"
+
+msgid "后缀"
+msgstr "Extension"
+
+msgid "未选择格式"
+msgstr "No formats selected"
+
 msgid "仅看失败"
 msgstr "Failed only"
 

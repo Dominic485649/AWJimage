@@ -5,10 +5,10 @@ import { SettingsPage } from "settings_page.slint";
 import { PresetEditor } from "preset_editor.slint";
 export { ShellConvertWindow } from "shell_convert_window.slint";
 import { Button, CheckBox, LineEdit, Palette, ScrollView, ListView, TextEdit } from "std-widgets.slint";
-import { DropRegion, TaskRow, LargeImageRow, UpdateHistoryRow, ChangelogBlockRow, ComboOption, SoftComboBox, SoftButton, NavItem, QueueMenuItem, MenuCheckBox, ParamHint, SlidingHighlight } from "studio_components.slint";
+import { DropRegion, TaskRow, QueueFormat, LargeImageRow, UpdateHistoryRow, ChangelogBlockRow, ComboOption, SoftComboBox, SoftButton, NavItem, QueueMenuItem, MenuCheckBox, ParamHint, SlidingHighlight } from "studio_components.slint";
 import { StudioTheme } from "studio_theme.slint";
 // 保持原 awj_studio.slint 的 C++ 公共类型名不变；组件实现已拆到独立文件。
-export { DropRegion, TaskRow, LargeImageRow, UpdateHistoryRow, ChangelogBlockRow, ComboOption }
+export { DropRegion, TaskRow, QueueFormat, LargeImageRow, UpdateHistoryRow, ChangelogBlockRow, ComboOption }
 
 export component AwjStudio inherits Window {
     title: "AWJ";
@@ -175,6 +175,10 @@ export component AwjStudio inherits Window {
     in-out property <float> progress: 0.0;
     in-out property <string> status-text: @tr("就绪");
     in property <[TaskRow]> task-rows;
+    in property <[TaskRow]> visible-task-rows;
+    in property <[QueueFormat]> queue-formats;
+    callback toggle-queue-format(int);
+    pure callback visible-row-source-index(int) -> int;
     in property <[TaskRow]> failed-task-rows;
     pure callback failed-row-source-index(int) -> int;
     in-out property <int> queue-pending-count: 0;
@@ -203,6 +207,7 @@ export component AwjStudio inherits Window {
     // 列状态留在窗口中，切换页面及改变窗口大小都不重新分配列宽。
     in-out property <length> queue-index-width: 40px;
     in-out property <length> queue-filename-width: 190px;
+    in-out property <length> queue-suffix-width: 90px;
     in-out property <length> queue-dir-width: 220px;
     in-out property <length> queue-size-width: 120px;
     in-out property <length> queue-output-size-width: 120px;
@@ -210,17 +215,22 @@ export component AwjStudio inherits Window {
     in-out property <length> queue-log-width: 240px;
     in-out property <bool> queue-index-visible: true;
     in-out property <bool> queue-filename-visible: true;
+    in-out property <bool> queue-suffix-visible: false;
     in-out property <bool> queue-dir-visible: true;
     in-out property <bool> queue-size-visible: true;
     in-out property <bool> queue-output-size-visible: true;
     in-out property <bool> queue-status-visible: true;
     in-out property <bool> queue-log-visible: true;
+    property <length> format-menu-x;
+    property <length> format-menu-y;
+    property <length> format-menu-height: min(314px, 42px + root.queue-formats.length * 34px);
+    property <bool> format-menu-expanded: false;
     property <length> queue-column-menu-x;
     property <length> queue-column-menu-y;
     property <length> queue-column-menu-origin-x;
     property <length> queue-column-menu-origin-y;
     property <length> queue-column-menu-width: 220px;
-    property <length> queue-column-menu-height: 280px;
+    property <length> queue-column-menu-height: 314px;
     property <bool> queue-column-menu-visible: false;
     property <bool> queue-column-menu-opening: false;
     in-out property <int> pending-theme-index: -1;
@@ -276,6 +286,15 @@ export component AwjStudio inherits Window {
     property <color> combo-selected-bg: StudioTheme.combo-selected-bg(root.dark-mode);
     property <color> combo-border: StudioTheme.combo-border(root.dark-mode);
     property <color> combo-border-hover: StudioTheme.combo-border-hover(root.dark-mode);
+
+    public function open-format-menu(x: length, y: length) {
+        if root.running || root.queue-formats.length == 0 { return; }
+        root.format-menu-x = clamp(x, 0px, max(0px, root.width - 230px));
+        root.format-menu-y = y + root.format-menu-height + 10px <= root.height
+            ? y : max(0px, y - 40px - root.format-menu-height);
+        root.format-menu-expanded = false;
+        format-popup.show();
+    }
 
     public function open-queue-column-menu(x: length, y: length) {
         root.close-queue-menu();
@@ -851,6 +870,8 @@ export component AwjStudio inherits Window {
     queue-failed-only <=> root.queue-failed-only;
     queue-index-width <=> root.queue-index-width;
     queue-filename-width <=> root.queue-filename-width;
+    queue-suffix-width <=> root.queue-suffix-width;
+    queue-suffix-visible <=> root.queue-suffix-visible;
     queue-dir-width <=> root.queue-dir-width;
     queue-output-size-width <=> root.queue-output-size-width;
     queue-log-width <=> root.queue-log-width;
@@ -881,6 +902,10 @@ export component AwjStudio inherits Window {
     status-text <=> root.status-text;
     strip-metadata <=> root.strip-metadata;
     task-rows : root.task-rows;
+    visible-task-rows: root.visible-task-rows;
+    queue-formats: root.queue-formats;
+    open-format-menu(x, y) => { root.open-format-menu(x, y); }
+    visible-row-source-index(index) => { return root.visible-row-source-index(index); }
     failed-task-rows: root.failed-task-rows;
     failed-row-source-index(index) => { return root.failed-row-source-index(index); }
     template-date-selected <=> root.template-date-selected;
@@ -1168,6 +1193,69 @@ export component AwjStudio inherits Window {
             }
         }
 
+        Timer {
+            interval: 20ms;
+            running: format-popup.is-open && !root.format-menu-expanded;
+            triggered => { root.format-menu-expanded = true; }
+        }
+        format-popup := PopupWindow {
+            x: root.format-menu-x;
+            y: root.format-menu-y;
+            width: 220px;
+            height: root.format-menu-height;
+            close-policy: close-on-click-outside;
+            forward-focus: format-focus;
+            format-focus := FocusScope {
+                width: parent.width;
+                height: parent.height;
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        format-popup.close();
+                        return accept;
+                    }
+                    return reject;
+                }
+                Rectangle {
+                    width: root.format-menu-expanded ? parent.width : 0px;
+                    height: root.format-menu-expanded ? parent.height : 0px;
+                    animate width, height { duration: 220ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: root.panel-border;
+                    background: root.panel-bg;
+                    clip: true;
+                    Text {
+                        x: 8px; y: 8px; height: 24px;
+                        text: @tr("筛选");
+                        color: root.text-body;
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    format-list := ListView {
+                        x: 8px; y: 34px;
+                        width: max(0px, parent.width - 16px);
+                        height: max(0px, parent.height - 42px);
+                        accessible-label: @tr("筛选");
+                        for option[i] in root.queue-formats: Rectangle {
+                            width: format-list.visible-width;
+                            height: 34px;
+                            MenuCheckBox {
+                                width: parent.width;
+                                dark-mode: root.dark-mode;
+                                border-radius: 4px;
+                                background: self.has-hover || self.has-focus ? root.accent-soft : transparent;
+                                text: option.name;
+                                checked: option.checked;
+                                enabled: !root.running;
+                                toggled => { root.toggle-queue-format(i); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         queue-column-popup := PopupWindow {
             x: root.queue-column-menu-x;
             y: root.queue-column-menu-y;
@@ -1203,8 +1291,8 @@ export component AwjStudio inherits Window {
                     return reject;
                 }
                 queue-column-menu-surface := Rectangle {
-                    property <int> hovered-option: column-index-option.has-hover ? 0 : column-filename-option.has-hover ? 1 : column-dir-option.has-hover ? 2 : column-size-option.has-hover ? 3 : column-output-option.has-hover ? 4 : column-status-option.has-hover ? 5 : column-log-option.has-hover ? 6 : -1;
-                    property <int> focused-option: column-index-option.has-focus ? 0 : column-filename-option.has-focus ? 1 : column-dir-option.has-focus ? 2 : column-size-option.has-focus ? 3 : column-output-option.has-focus ? 4 : column-status-option.has-focus ? 5 : column-log-option.has-focus ? 6 : -1;
+                    property <int> hovered-option: column-index-option.has-hover ? 0 : column-filename-option.has-hover ? 1 : column-suffix-option.has-hover ? 2 : column-dir-option.has-hover ? 3 : column-size-option.has-hover ? 4 : column-output-option.has-hover ? 5 : column-status-option.has-hover ? 6 : column-log-option.has-hover ? 7 : -1;
+                    property <int> focused-option: column-index-option.has-focus ? 0 : column-filename-option.has-focus ? 1 : column-suffix-option.has-focus ? 2 : column-dir-option.has-focus ? 3 : column-size-option.has-focus ? 4 : column-output-option.has-focus ? 5 : column-status-option.has-focus ? 6 : column-log-option.has-focus ? 7 : -1;
                     property <int> highlighted-option: self.hovered-option >= 0 ? self.hovered-option : self.focused-option;
                     x: root.queue-column-menu-visible ? 0px : root.queue-column-menu-origin-x;
                     y: root.queue-column-menu-visible ? 0px : root.queue-column-menu-origin-y;
@@ -1232,6 +1320,7 @@ export component AwjStudio inherits Window {
                         Text { text: @tr("显示列"); color: root.text-body; font-size: 13px; font-weight: 600; height: 24px; vertical-alignment: center; }
                         column-index-option := MenuCheckBox { dark-mode: root.dark-mode; text: "#"; checked <=> root.queue-index-visible; }
                         column-filename-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("文件名"); checked <=> root.queue-filename-visible; }
+                        column-suffix-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("后缀"); checked <=> root.queue-suffix-visible; }
                         column-dir-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("目录"); checked <=> root.queue-dir-visible; }
                         column-size-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("源文件大小"); checked <=> root.queue-size-visible; }
                         column-output-option := MenuCheckBox { dark-mode: root.dark-mode; text: @tr("输出大小"); checked <=> root.queue-output-size-visible; }

@@ -101,6 +101,7 @@ TaskRow make_queue_task_row(const QueueImageItem& item, std::size_t order) {
                           : item.status_text;
   return TaskRow{.order = to_shared(std::format("{}", order + 1)),
                  .filename = to_shared(awj::path_to_utf8(item.path.filename())),
+                 .suffix = to_shared(awj::ui::queue_suffix(item.path)),
                  .folder = to_shared(awj::path_to_utf8(folder)),
                  .size = to_shared(awj::format_size(item.bytes)),
                  .output_size = item.output_bytes
@@ -159,19 +160,19 @@ bool queue_item_runnable(const QueueImageItem& item) noexcept {
 }
 
 bool queue_item_selected_for_run(const QueueImageItem& item,
-                                 bool failed_only) noexcept {
-  return failed_only ? item.status == QueueItemStatus::failed
-                     : queue_item_runnable(item);
+                                 bool failed_only, const awj::ui::QueueFilter& filter) {
+  return (failed_only ? item.status == QueueItemStatus::failed : queue_item_runnable(item))
+      && filter.accepts_path(item.path);
 }
 
 std::expected<std::vector<awj::ImageFile>, std::string> build_run_files(
     const awj::AppConfig& cfg, const std::vector<QueueImageItem>& queue,
-    bool failed_only) {
+    bool failed_only, const awj::ui::QueueFilter& filter) {
   try {
     std::vector<awj::ImageFile> files;
     files.reserve(std::ranges::count_if(
-        queue, [failed_only](const QueueImageItem& item) {
-          return queue_item_selected_for_run(item, failed_only);
+        queue, [failed_only, &filter](const QueueImageItem& item) {
+          return queue_item_selected_for_run(item, failed_only, filter);
         }));
     std::random_device random_device;
     std::mt19937_64 rng{random_device()};
@@ -183,7 +184,7 @@ std::expected<std::vector<awj::ImageFile>, std::string> build_run_files(
         cfg.output_template.contains(L"{sha2568}") ||
         cfg.output_template.contains(L"{sha256_8}");
     for (const auto& item : queue) {
-      if (!queue_item_selected_for_run(item, failed_only)) {
+      if (!queue_item_selected_for_run(item, failed_only, filter)) {
         continue;
       }
       std::wstring hash;

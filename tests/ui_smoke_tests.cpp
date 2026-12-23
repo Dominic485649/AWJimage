@@ -934,6 +934,7 @@ std::shared_ptr<slint::VectorModel<TaskRow>> task_rows() {
       .order = "1",
       .filename =
           "failed-image-with-a-very-long-name-that-must-stay-contained.webp",
+      .suffix = "webp",
       .folder = "C:\\smoke\\input\\a-very-long-folder-name",
       .size = "4.2 MiB",
       .output_size = "-",
@@ -951,6 +952,7 @@ std::shared_ptr<slint::VectorModel<TaskRow>> task_rows() {
           "decode 0.010s · resize 0.125s (workers 4) · prepare 0.002s · encode 1.250s · write 0.004s"});
   rows.push_back(TaskRow{.order = "2",
                          .filename = "completed.png",
+                         .suffix = "png",
                          .folder = "C:\\smoke\\input",
                          .size = "1.0 MiB",
                          .output_size = "256.0 KiB",
@@ -1892,6 +1894,49 @@ int verify_queue_pointer_dispatch(const slint::ComponentHandle<AwjStudio>& app) 
   return 0;
 }
 
+int verify_queue_filter(const slint::ComponentHandle<AwjStudio>& app) {
+  using Role = slint::language::AccessibleRole;
+  auto rows = task_rows();
+  rows->push_back(TaskRow{.order = "3", .filename = "a.jpeg", .suffix = "jpeg", .state = 3});
+  rows->push_back(TaskRow{.order = "4", .filename = "b.JPG", .suffix = "JPG"});
+  awj::ui::bind_queue_model(*app, rows);
+  if (app->get_queue_formats()->row_count() != 3) return fail("JPG 和 JPEG 没有合并");
+  auto button = find_one(app, "筛选", Role::Button);
+  if (!button) return fail("缺少筛选按钮");
+  const auto x = button->absolute_position().x;
+  app->set_queue_failed_count(12345);
+  if (button->absolute_position().x <= x) return fail("筛选按钮没有跟随失败计数");
+  button->invoke_accessible_default_action();
+  slint::private_api::testing::mock_elapsed_time(1);
+  slint::private_api::testing::mock_elapsed_time(25);
+  slint::private_api::testing::mock_elapsed_time(250);
+  auto jpg = find_one(app, "JPG", Role::Checkbox);
+  auto webp = find_one(app, "WEBP", Role::Checkbox);
+  if (!jpg || !webp || !jpg->accessible_checked().value_or(false)) return fail("筛选菜单缺少已选格式");
+  app->set_selected_queue_index(0);
+  webp->invoke_accessible_default_action();
+  if (app->get_selected_queue_index() != -1 || app->get_visible_task_rows()->row_count() != 3 ||
+      app->invoke_visible_row_source_index(0) != 1 || app->get_failed_task_rows()->row_count() != 1 ||
+      app->invoke_failed_row_source_index(0) != 2) return fail("筛选后原行索引或失败交集错误");
+  jpg->invoke_accessible_default_action();
+  send_key(app, slint::platform::key_codes::Escape);
+  app->set_running(true);
+  app->invoke_toggle_queue_format(1);
+  if (app->get_visible_task_rows()->row_count() != 1) return fail("运行期间筛选未锁定");
+  app->set_running(false);
+  app->invoke_toggle_queue_format(1);
+  if (app->get_visible_task_rows()->row_count() || rows->row_count() != 4)
+    return fail("取消全选后仍显示文件或丢失原队列");
+  rows->push_back(TaskRow{.order = "5", .filename = "c.dng", .suffix = "dng"});
+  awj::ui::sync_queue_formats(*app, rows);
+  if (app->get_visible_task_rows()->row_count()) return fail("新后缀扩大了筛选范围");
+  app->invoke_toggle_queue_format(1);
+  if (app->get_visible_task_rows()->row_count() != 2 || app->invoke_visible_row_source_index(0) != 2)
+    return fail("重新勾选 JPG 未恢复两种后缀");
+  app->set_queue_failed_count(1);
+  return 0;
+}
+
 // Exercise pointer capture while each handle moves with its column edge.
 int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
   using Role = slint::language::AccessibleRole;
@@ -1917,22 +1962,28 @@ int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
   slint::select_bundled_translation("");
   finish_page_entrance();
 
-  const std::array<std::string_view, 7> titles{
-      "#", "文件名", "目录", "源文件大小", "输出大小", "状态", "输出或日志"};
-  const std::array<std::string_view, 7> values{
-      "2", "completed.png", "C:\\smoke\\input", "1.0 MiB", "256.0 KiB", "完成", "completed.avif"};
+  if (app->window().scale_factor() == 1.0f) {
+    if (const int result = verify_queue_filter(app)) return result;
+    awj::ui::bind_queue_model(*app, task_rows());
+  }
+  if (app->get_queue_suffix_visible()) return fail("后缀列应默认隐藏");
+  app->set_queue_suffix_visible(true);
+  const std::array<std::string_view, 8> titles{
+      "#", "文件名", "后缀", "目录", "源文件大小", "输出大小", "状态", "输出或日志"};
+  const std::array<std::string_view, 8> values{
+      "2", "completed.png", "png", "C:\\smoke\\input", "1.0 MiB", "256.0 KiB", "完成", "completed.avif"};
   const auto widths = [&] {
-    return std::array<float, 7>{app->get_queue_index_width(), app->get_queue_filename_width(),
+    return std::array<float, 8>{app->get_queue_index_width(), app->get_queue_filename_width(), app->get_queue_suffix_width(),
         app->get_queue_dir_width(), app->get_queue_size_width(), app->get_queue_output_size_width(),
         app->get_queue_status_width(), app->get_queue_log_width()};
   };
   const auto visibility = [&] {
-    return std::array<bool, 7>{app->get_queue_index_visible(), app->get_queue_filename_visible(),
+    return std::array<bool, 8>{app->get_queue_index_visible(), app->get_queue_filename_visible(), app->get_queue_suffix_visible(),
         app->get_queue_dir_visible(), app->get_queue_size_visible(), app->get_queue_output_size_visible(),
         app->get_queue_status_visible(), app->get_queue_log_visible()};
   };
   // Slint 的无障碍查询不返回完全裁剪的单元格，先在宽窗保留句柄，再核对屏外几何。
-  std::array<std::optional<slint::testing::ElementHandle>, 7> header_cells, row_cells;
+  std::array<std::optional<slint::testing::ElementHandle>, 8> header_cells, row_cells;
   for (std::size_t i = 0; i < titles.size(); ++i) {
     header_cells[i] = find_one(app, titles[i], Role::Text);
     row_cells[i] = find_one(app, values[i], Role::Text);
@@ -1968,7 +2019,7 @@ int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
       app->window().dispatch_pointer_move_event(slint::LogicalPosition({x + delta * step / 6, y}));
     app->window().dispatch_pointer_release_event(slint::LogicalPosition({x + delta, y}), slint::PointerEventButton::Left);
   };
-  const std::array<float, 7> deltas{12, 60, 35, 24, 18, -18, 44};
+  const std::array<float, 8> deltas{12, 60, 10, 35, 24, 18, -18, 44};
   for (std::size_t i = 0; i < titles.size(); ++i) {
     const auto before = widths();
     const auto header = find_one(app, titles[i], Role::Text);
@@ -2025,7 +2076,7 @@ int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
   if (!source_header) return fail("滚动后缺少源文件大小表头");
   drag(source_header, 30);
   auto resized_widths = fixed_widths;
-  resized_widths[3] += 30;
+  resized_widths[4] += 30;
   if (widths() != resized_widths || !aligned()) return fail("横向滚动后拖动没有只调整左列");
   app->window().dispatch_pointer_scroll_event(scrollbar_point, 100000, 0);
   slint::private_api::testing::mock_elapsed_time(300);
@@ -2045,8 +2096,8 @@ int verify_queue_column_resize(const slint::ComponentHandle<AwjStudio>& app) {
   const auto restored_row_source = find_one(app, "1.0 MiB", Role::Text);
   if (!restored_filename || !restored_source || !restored_row_source || find_one(app, "目录", Role::Text) ||
       std::fabs(restored_filename->size().width - (resized_widths[1] - 20)) > 1 ||
-      std::fabs(restored_source->size().width - (resized_widths[3] - 20)) > 1 ||
-      std::fabs(restored_source->absolute_position().x - restored_filename->absolute_position().x - resized_widths[1]) > 1 ||
+      std::fabs(restored_source->size().width - (resized_widths[4] - 20)) > 1 ||
+      std::fabs(restored_source->absolute_position().x - restored_filename->absolute_position().x - resized_widths[1] - resized_widths[2]) > 1 ||
       std::fabs(restored_source->absolute_position().x - restored_row_source->absolute_position().x) > 1)
     return fail("队列组件重建后没有恢复实际列几何与显隐绑定");
   app->set_queue_dir_visible(true);
@@ -2256,10 +2307,11 @@ int verify_menu_rendering_snapshots(const std::filesystem::path& directory, floa
   const slint::PhysicalSize size{{static_cast<std::uint32_t>(std::lround(1171 * scale)),
                                   static_cast<std::uint32_t>(std::lround(800 * scale))}};
   app->window().set_size(size);
+  app->set_queue_suffix_visible(true);
   struct MenuCase { int theme; int column; bool checked; };
   std::vector<MenuCase> cases;
   for (const int theme : {1, 2}) {
-    for (int column = 0; column < 7; ++column) {
+    for (int column = 0; column < 8; ++column) {
       cases.push_back({theme, column, true});
       cases.push_back({theme, column, false});
     }
@@ -2318,7 +2370,7 @@ int verify_menu_rendering_snapshots(const std::filesystem::path& directory, floa
         // 开场完成后再操作，随后等待新增的焦点底色过渡，避免采到动画中的颜色。
         for (int i = 0; i < current.column; ++i) send_key(app, slint::platform::key_codes::Tab);
         if (!current.checked) send_key(app, slint::platform::key_codes::Space);
-        const std::array<bool, 7> checked{app->get_queue_index_visible(), app->get_queue_filename_visible(),
+        const std::array<bool, 8> checked{app->get_queue_index_visible(), app->get_queue_filename_visible(), app->get_queue_suffix_visible(),
             app->get_queue_dir_visible(), app->get_queue_size_visible(), app->get_queue_output_size_visible(),
             app->get_queue_status_visible(), app->get_queue_log_visible()};
         if (checked[static_cast<std::size_t>(current.column)] != current.checked) {
@@ -3176,7 +3228,7 @@ int verify_queue_menu_animation(const slint::ComponentHandle<AwjStudio>& app,
     slint::private_api::testing::mock_elapsed_time(50);
     const auto middle = surface.size();
     const float expected_width = columns ? 220.0f : 216.0f;
-    const float expected_height = columns ? 280.0f : 338.0f;
+    const float expected_height = columns ? 314.0f : 338.0f;
     if (!(middle.width > 1 && middle.width < expected_width - 0.1f &&
           middle.height > 1 && middle.height < expected_height - 0.1f))
       return fail(awj::compat::format("菜单缺少展开动画中间帧：columns={} size=({}, {})",

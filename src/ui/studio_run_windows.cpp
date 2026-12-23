@@ -598,9 +598,10 @@ int run_studio_ui(const wchar_t* health_event,
         std::optional<std::filesystem::path> fallback_input;
         {
           std::scoped_lock lock{state->mutex};
+          const auto filter = awj::ui::queue_filter(**app);
           const auto failed = std::ranges::find_if(
-              state->queue_items, [](const QueueImageItem& item) {
-                return item.status == QueueItemStatus::failed;
+              state->queue_items, [&filter](const QueueImageItem& item) {
+                return queue_item_selected_for_run(item, true, filter);
               });
           if (failed == state->queue_items.end()) {
             (*app)->set_status_text(to_shared("队列中没有失败项。"));
@@ -1226,8 +1227,12 @@ int run_studio_ui(const wchar_t* health_event,
 
         if (trim_copy(shared_to_string((*app)->get_input_path())).empty()) {
           std::scoped_lock lock{state->mutex};
-          if (!state->queue_items.empty()) {
-            const auto& first = state->queue_items.front();
+          const auto filter = awj::ui::queue_filter(**app);
+          const auto selected = std::ranges::find_if(state->queue_items, [&filter](const auto& item) {
+            return queue_item_selected_for_run(item, false, filter);
+          });
+          if (selected != state->queue_items.end()) {
+            const auto& first = *selected;
             const auto fallback =
                 first.source_root.empty() ? first.path : first.source_root;
             (*app)->set_input_path(to_shared(awj::path_to_utf8(fallback)));

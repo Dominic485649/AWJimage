@@ -116,6 +116,7 @@ void begin_queue_conversion_run(slint::ComponentWeakHandle<AwjStudio> weak,
     return;
   }
   const awj::encoding_defaults::ScopedMemoryPolicy memory_scope{*cfg.runtime_memory_policy};
+  const auto filter = awj::ui::queue_filter(**app);
   std::expected<std::vector<awj::ImageFile>, std::string> files;
   {
     std::scoped_lock lock{state->mutex};
@@ -133,7 +134,7 @@ void begin_queue_conversion_run(slint::ComponentWeakHandle<AwjStudio> weak,
     }
     // Queue mutations are delivered on the UI thread. Only encoder inputs
     // survive this scope; logs and presentation state are not duplicated.
-    files = build_run_files(cfg, state->queue_items, failed_only);
+    files = build_run_files(cfg, state->queue_items, failed_only, filter);
   }
 
   if (!files) {
@@ -175,7 +176,7 @@ void begin_queue_conversion_run(slint::ComponentWeakHandle<AwjStudio> weak,
     std::size_t run_index = 0;
     for (auto& item : state->queue_items) {
       item.run_index = std::numeric_limits<std::size_t>::max();
-      if (!queue_item_selected_for_run(item, failed_only)) {
+      if (!queue_item_selected_for_run(item, failed_only, filter)) {
         continue;
       }
       reset_queue_item_execution(item);

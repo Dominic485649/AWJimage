@@ -3,9 +3,12 @@ import { StudioTheme } from "studio_theme.slint";
 
 export struct DropRegion { x: length, y: length, width: length, height: length }
 
+export struct QueueFormat { name: string, checked: bool }
+
 export struct TaskRow {
     order: string,
     filename: string,
+    suffix: string,
     folder: string,
     size: string,
     output-size: string,

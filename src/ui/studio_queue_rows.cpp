@@ -54,6 +54,7 @@ void refresh_queue_rows(AwjStudio& app, UiState& state) {
     state.task_rows->erase(state.task_rows->row_count() - 1);
   }
   for (std::size_t i = previous_count; i < rows.size(); ++i) state.task_rows->push_back(rows[i]);
+  awj::ui::sync_queue_formats(app, state.task_rows);
   app.set_queue_pending_count(pending_count);
   app.set_queue_running_count(running_count);
   app.set_queue_success_count(success_count);

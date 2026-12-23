@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.4 - 2026-12-23
+
+### Encode queue
+
+- Use **Filter** to select one or more input file extensions. **Start converting** and **Retry failed** apply only to the selected formats. Hidden files stay in the queue and reappear when you select their formats again.
+- The filter lists the formats in the queue and selects all of them by default. **JPG** includes both `.jpg` and `.jpeg`. The selection is locked during conversion and retries.
+- Right-click the table header and enable **Extension** under **Show columns** to see the original file extension alongside the full file name. The column is hidden by default.
+
 ## 1.5.3 - 2026-12-21
 
 ### Large images and resource limits

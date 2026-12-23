@@ -1,5 +1,5 @@
 import { CheckBox, LineEdit, ScrollView, ListView, TextEdit, Button } from "std-widgets.slint";
-import { DropRegion, TaskRow, LargeImageRow, UpdateHistoryRow, ComboOption, SoftComboBox, SoftButton, ParamHint, SlidingHighlight } from "studio_components.slint";
+import { DropRegion, TaskRow, QueueFormat, LargeImageRow, UpdateHistoryRow, ComboOption, SoftComboBox, SoftButton, ParamHint, SlidingHighlight } from "studio_components.slint";
 import { StudioTheme } from "studio_theme.slint";
 
 struct QueueColumn { title: string, offset: length, width: length, shown: bool }
@@ -124,6 +124,7 @@ export component QueuePage inherits VerticalLayout {
     in-out property <int> queue-running-count;
     in-out property <length> queue-index-width: 40px;
     in-out property <length> queue-filename-width: 190px;
+    in-out property <length> queue-suffix-width: 90px;
     in-out property <length> queue-dir-width: 220px;
     in-out property <length> queue-size-width: 120px;
     in-out property <length> queue-output-size-width: 120px;
@@ -131,6 +132,7 @@ export component QueuePage inherits VerticalLayout {
     in-out property <length> queue-log-width: 240px;
     in-out property <bool> queue-index-visible: true;
     in-out property <bool> queue-filename-visible: true;
+    in-out property <bool> queue-suffix-visible: false;
     in-out property <bool> queue-dir-visible: true;
     in-out property <bool> queue-size-visible: true;
     in-out property <bool> queue-output-size-visible: true;
@@ -140,7 +142,8 @@ export component QueuePage inherits VerticalLayout {
 
     // 同一组绝对列坐标用于表头与虚拟化行；隐藏列不留下间距，也不分摊剩余宽度。
     private property <length> filename-x: root.queue-index-visible ? root.queue-index-width : 0px;
-    private property <length> dir-x: root.filename-x + (root.queue-filename-visible ? root.queue-filename-width : 0px);
+    private property <length> suffix-x: root.filename-x + (root.queue-filename-visible ? root.queue-filename-width : 0px);
+    private property <length> dir-x: root.suffix-x + (root.queue-suffix-visible ? root.queue-suffix-width : 0px);
     private property <length> size-x: root.dir-x + (root.queue-dir-visible ? root.queue-dir-width : 0px);
     private property <length> output-size-x: root.size-x + (root.queue-size-visible ? root.queue-size-width : 0px);
     private property <length> status-x: root.output-size-x + (root.queue-output-size-visible ? root.queue-output-size-width : 0px);
@@ -149,6 +152,7 @@ export component QueuePage inherits VerticalLayout {
     private property <[QueueColumn]> columns: [
         { title: "#", offset: 0px, width: root.queue-index-width, shown: root.queue-index-visible },
         { title: @tr("文件名"), offset: root.filename-x, width: root.queue-filename-width, shown: root.queue-filename-visible },
+        { title: @tr("后缀"), offset: root.suffix-x, width: root.queue-suffix-width, shown: root.queue-suffix-visible },
         { title: @tr("目录"), offset: root.dir-x, width: root.queue-dir-width, shown: root.queue-dir-visible },
         { title: @tr("源文件大小"), offset: root.size-x, width: root.queue-size-width, shown: root.queue-size-visible },
         { title: @tr("输出大小"), offset: root.output-size-x, width: root.queue-output-size-width, shown: root.queue-output-size-visible },
@@ -158,11 +162,12 @@ export component QueuePage inherits VerticalLayout {
     function resize-column(index: int, width: length) {
         if (index == 0) { root.queue-index-width = width; }
         else if (index == 1) { root.queue-filename-width = width; }
-        else if (index == 2) { root.queue-dir-width = width; }
-        else if (index == 3) { root.queue-size-width = width; }
-        else if (index == 4) { root.queue-output-size-width = width; }
-        else if (index == 5) { root.queue-status-width = width; }
-        else if (index == 6) { root.queue-log-width = width; }
+        else if (index == 2) { root.queue-suffix-width = width; }
+        else if (index == 3) { root.queue-dir-width = width; }
+        else if (index == 4) { root.queue-size-width = width; }
+        else if (index == 5) { root.queue-output-size-width = width; }
+        else if (index == 6) { root.queue-status-width = width; }
+        else if (index == 7) { root.queue-log-width = width; }
     }
     function clamp-horizontal-scroll() {
         queue-list.content-x = clamp(queue-list.content-x,
@@ -178,6 +183,10 @@ export component QueuePage inherits VerticalLayout {
     in-out property <string> status-text;
     in-out property <bool> strip-metadata;
     in property <[TaskRow]> task-rows;
+    in property <[TaskRow]> visible-task-rows;
+    in property <[QueueFormat]> queue-formats;
+    callback open-format-menu(length, length);
+    pure callback visible-row-source-index(int) -> int;
     in property <[TaskRow]> failed-task-rows;
     pure callback failed-row-source-index(int) -> int;
     in-out property <bool> template-date-selected;
@@ -410,7 +419,7 @@ export component QueuePage inherits VerticalLayout {
 
                 HorizontalLayout {
                 spacing: root.page-gap;
-                SoftButton { dark-mode: root.dark-mode; text: root.running ? (root.force-terminate-supported ? @tr("强制终止") : @tr("停止任务")) : @tr("开始转换"); variant: root.running && root.force-terminate-supported ? "danger" : "action"; height: 42px; enabled: true; horizontal-stretch: 1; clicked => { root.start-conversion(); } }
+                SoftButton { dark-mode: root.dark-mode; text: root.running ? (root.force-terminate-supported ? @tr("强制终止") : @tr("停止任务")) : @tr("开始转换"); variant: root.running && root.force-terminate-supported ? "danger" : "action"; height: 42px; enabled: root.running || root.task-rows.length == 0 || root.visible-task-rows.length > 0; horizontal-stretch: 1; clicked => { root.start-conversion(); } }
                 if root.force-terminate-supported: SoftButton { dark-mode: root.dark-mode; text: @tr("停止任务"); variant: "outline"; height: 42px; enabled: root.running; horizontal-stretch: 1; clicked => { root.cancel-conversion(); } }
                 SoftButton { dark-mode: root.dark-mode; text: @tr("清空队列"); variant: "danger"; height: 42px; enabled: !root.running; horizontal-stretch: 1; clicked => { root.clear-tasks(); } }
             }
@@ -441,9 +450,20 @@ export component QueuePage inherits VerticalLayout {
                     color: root.text-muted;
                     font-size: 12px;
                     vertical-alignment: center;
-                    horizontal-stretch: 1;
+                    horizontal-stretch: 0;
                     overflow: elide;
                 }
+                format-filter := SoftButton {
+                    dark-mode: root.dark-mode;
+                    text: @tr("筛选");
+                    height: 32px;
+                    width: 72px;
+                    enabled: !root.running && root.queue-formats.length > 0;
+                    clicked => {
+                        root.open-format-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
                 CheckBox {
                     text: @tr("仅看失败");
                     checked <=> root.queue-failed-only;
@@ -459,7 +479,7 @@ export component QueuePage inherits VerticalLayout {
                     text: @tr("重试失败");
                     height: 32px;
                     width: 86px;
-                    enabled: !root.running && root.queue-failed-count > 0;
+                    enabled: !root.running && root.failed-task-rows.length > 0;
                     clicked => { root.retry-failed(); }
                 }
             }
@@ -501,7 +521,7 @@ export component QueuePage inherits VerticalLayout {
                         width: max(root.columns-width, queue-header.width);
                         height: parent.height;
                         // 固定数量的委托保留正在拖动的 TouchArea，列状态变化只更新属性。
-                        for index in 7: Rectangle {
+                        for index in 8: Rectangle {
                             property <QueueColumn> column: root.columns[index];
                             x: self.column.offset;
                             width: self.column.width;
@@ -549,13 +569,13 @@ export component QueuePage inherits VerticalLayout {
                         dropped(event) => { return root.queue-drag-dropped(event, root.task-rows.length); }
                     }
 
-                    if root.task-rows.length == 0 || (root.queue-failed-only && root.queue-failed-count == 0): DropArea {
+                    if root.visible-task-rows.length == 0 || (root.queue-failed-only && root.failed-task-rows.length == 0): DropArea {
                         width: parent.width;
                         height: parent.height;
                         can-drop(event) => { return root.queue-drag-can-drop(event, root.task-rows.length); }
                         dropped(event) => { return root.queue-drag-dropped(event, root.task-rows.length); }
                         Text {
-                            text: root.task-rows.length == 0 ? @tr("队列为空") : @tr("没有失败项");
+                            text: root.task-rows.length == 0 ? @tr("队列为空") : root.visible-task-rows.length == 0 ? @tr("未选择格式") : @tr("没有失败项");
                             color: root.text-muted;
                             font-size: 13px;
                             horizontal-alignment: center;
@@ -571,9 +591,9 @@ export component QueuePage inherits VerticalLayout {
                  changed visible-width => { root.clamp-horizontal-scroll(); }
                  accessible-role: list;
                  accessible-label: @tr("编码任务");
-                 accessible-item-count: root.queue-failed-only ? root.queue-failed-count : root.task-rows.length;
-                 for row[index] in (root.queue-failed-only ? root.failed-task-rows : root.task-rows): Rectangle {
-                     property <int> source-index: root.queue-failed-only ? root.failed-row-source-index(index) : index;
+                 accessible-item-count: root.queue-failed-only ? root.failed-task-rows.length : root.visible-task-rows.length;
+                 for row[index] in (root.queue-failed-only ? root.failed-task-rows : root.visible-task-rows): Rectangle {
+                     property <int> source-index: root.queue-failed-only ? root.failed-row-source-index(index) : root.visible-row-source-index(index);
                      width: max(root.columns-width, queue-list.visible-width);
                      height: 34px;
                      drop-row := DropArea {
@@ -607,7 +627,7 @@ export component QueuePage inherits VerticalLayout {
                              accessible-item-selectable: true;
                              accessible-item-selected: root.selected-queue-index == drop-row.source-index;
                              animate y, background { duration: 190ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-                             for column-index in 7: Rectangle {
+                             for column-index in 8: Rectangle {
                                  property <QueueColumn> column: root.columns[column-index];
                                  x: self.column.offset;
                                  width: self.column.width;
@@ -618,11 +638,11 @@ export component QueuePage inherits VerticalLayout {
                                      x: 10px;
                                      width: max(0px, parent.width - 20px);
                                      height: parent.height;
-                                     text: [row.order, row.filename, row.folder, row.size,
+                                     text: [row.order, row.filename, row.suffix, row.folder, row.size,
                                          row.output-size.is-empty ? "-" : row.output-size, row.status,
                                          row.output.is-empty ? row.log : row.output][column-index];
-                                     color: (column-index == 5 || column-index == 6) && row.warning ? root.warning
-                                         : (column-index == 1 || column-index == 5 ? root.text-body : root.text-muted);
+                                     color: (column-index == 6 || column-index == 7) && row.warning ? root.warning
+                                         : (column-index == 1 || column-index == 6 ? root.text-body : root.text-muted);
                                      font-size: 12px;
                                      horizontal-alignment: left;
                                      vertical-alignment: center;

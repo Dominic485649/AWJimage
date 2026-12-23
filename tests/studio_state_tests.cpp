@@ -69,6 +69,25 @@ void queue_check(std::size_t count, bool legacy) {
   check(queue.capacity() == 0 && snapshot.capacity() == 0, "queue storage retained");
   memory("clear", count, legacy);
 }
+void queue_filter_check() {
+  using namespace awj::studio;
+  awj::AppConfig cfg;
+  cfg.output_dir = std::filesystem::temp_directory_path() / "awj-queue-state-output";
+  const std::vector<QueueImageItem> queue{
+      {.path = L"C:\\queue-fixture\\a.JPEG", .status = QueueItemStatus::failed},
+      {.path = L"C:\\queue-fixture\\b.jxr", .status = QueueItemStatus::failed},
+      {.path = L"C:\\queue-fixture\\c.jpg", .status = QueueItemStatus::pending}};
+  awj::ui::QueueFilter filter{{{"JPG", true}, {"JXR", false}}};
+  auto run = build_run_files(cfg, queue, false, filter);
+  check(run && run->size() == 2 && run->front().path == queue[0].path &&
+        run->back().path == queue[2].path && run->back().index == 1, "filtered run indices");
+  auto retry = build_run_files(cfg, queue, true, filter);
+  check(retry && retry->size() == 1 && retry->front().path == queue[0].path, "filtered retry");
+  filter.formats["JPG"] = false;
+  cfg.output_template = L"{hash}.avif";
+  auto none = build_run_files(cfg, queue, false, filter);
+  check(none && none->empty(), "excluded files were read or scheduled");
+}
 void queue_output_size_check() {
   using namespace awj::studio;
   QueueImageItem item{.path = L"C:\\queue-fixture\\size.png", .bytes = 8192};
@@ -444,9 +463,13 @@ void config_check() {
 }
 }
 int main(int argc, char** argv) try {
+  if (argc == 2 && std::string_view{argv[1]} == "--queue-filter") {
+    queue_filter_check();
+    return 0;
+  }
   if (argc == 4 && std::string_view{argv[1]} == "--queue-benchmark") {
     queue_check(std::stoull(argv[2]), std::string_view{argv[3]} == "legacy");
-  } else { queue_check(10, false); queue_output_size_check(); queue_stage_timings_check();
+  } else { queue_filter_check(); queue_check(10, false); queue_output_size_check(); queue_stage_timings_check();
     queue_resize_event_guard_check();
     queue_open_target_check(); queue_reimport_check(); queue_config_migration_check(); config_check(); }
   return 0;

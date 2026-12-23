@@ -1,8 +1,8 @@
 {
-  "awj_version": "1.5.3",
+  "awj_version": "1.5.4",
   "selected_at": "2026-12-08",
-  "reviewed_at": "2026-12-20",
-  "review_scope": "AWJ 1.5.3 整合 SDK 与 AVIF Grid 串行编码及暂存适配，沿用既有依赖基线。",
+  "reviewed_at": "2026-12-23",
+  "review_scope": "AWJ 1.5.4 更新编码队列界面，沿用 1.5.3 的编解码依赖和补丁。",
   "policy": "Select latest stable upstream releases when preparing each AWJ version. Pin AOM to the official main commit selected for this AWJ version. Verify downloaded source archives and local patches by hash. Builds use immutable source pins.",
   "vcpkg_baseline": "085a2c3559229d0f0828d8eabc5d8acecefef2ba",
   "libultrahdr": {

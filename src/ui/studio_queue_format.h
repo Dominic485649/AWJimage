@@ -33,10 +33,10 @@ void reset_queue_item_execution(QueueImageItem& item);
 bool queue_item_editable(const QueueImageItem& item) noexcept;
 bool queue_item_runnable(const QueueImageItem& item) noexcept;
 bool queue_item_selected_for_run(const QueueImageItem& item,
-                                 bool failed_only) noexcept;
+                                 bool failed_only, const awj::ui::QueueFilter& filter = {});
 
 std::expected<std::vector<awj::ImageFile>, std::string> build_run_files(
     const awj::AppConfig& cfg, const std::vector<QueueImageItem>& queue,
-    bool failed_only);
+    bool failed_only, const awj::ui::QueueFilter& filter = {});
 
 }  // namespace awj::studio

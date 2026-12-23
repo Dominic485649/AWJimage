@@ -1162,6 +1162,7 @@ TaskRow task_row_from_result(const awj::EncodeResult& result) {
   const bool encoded = result.ok && !result.skipped && !result.canceled;
   return TaskRow{.order = to_shared(awj::compat::format("{}", result.index + 1)),
                  .filename = to_shared(awj::path_to_utf8(result.input_path.filename())),
+                 .suffix = to_shared(awj::ui::queue_suffix(result.input_path)),
                  .folder = to_shared(awj::path_to_utf8(result.input_path.parent_path())),
                  .size = to_shared(awj::format_size(result.original_bytes)),
                  // 仅本轮实际成功生成的结果有输出大小，跳过或失败不能沿用旧文件。
@@ -1430,6 +1431,7 @@ TaskRow pending_linux_queue_row(const awj::ImageFile& file, std::size_t index,
   return TaskRow{
       .order = to_shared(awj::compat::format("{}", index + 1)),
       .filename = to_shared(awj::path_to_utf8(file.path.filename())),
+      .suffix = to_shared(awj::ui::queue_suffix(file.path)),
       .folder = to_shared(awj::path_to_utf8(file.path.parent_path())),
       .size = to_shared(awj::format_size(file.bytes)),
       .output_size = to_shared("-"),
@@ -1459,6 +1461,7 @@ void refresh_linux_pending_queue(AwjStudio& app, LinuxUiState& state) {
     state.queue_files[index].row = rows[index];
   state.queue_id_indices.swap(ids);
   state.task_rows->set_vector(std::move(rows));
+  awj::ui::sync_queue_formats(app, state.task_rows);
   refresh_linux_queue_counts(app, state.task_rows);
 }
 
@@ -1561,7 +1564,8 @@ awj::compat::expected<bool, std::string> add_linux_queue_from_path(
 awj::compat::expected<std::vector<awj::ImageFile>, std::string>
 build_linux_queue_files(const awj::AppConfig& cfg,
                         const std::vector<LinuxQueueItem>& queue,
-                        const std::vector<fs::path>* only_paths = nullptr) {
+                        const std::vector<fs::path>* only_paths = nullptr,
+                        const awj::ui::QueueFilter& filter = {}) {
   try {
     const auto policy = awj::operation_memory_policy(cfg);
     if (!policy) return awj::compat::unexpected{policy.error()};
@@ -1586,6 +1590,7 @@ build_linux_queue_files(const awj::AppConfig& cfg,
     for (const auto& queued : queue) {
       if (queued.row.state != 0 && queued.row.state != 3 && queued.row.state != 4) continue;
       const auto& item = queued.file;
+      if (!filter.accepts_path(item.path)) continue;
       if (only_paths != nullptr &&
           !selected.contains(linux_queue_path_key(item.path))) {
         continue;
@@ -3355,6 +3360,7 @@ int awj::studio::run_studio_ui() {
         decltype(state->queue_path_keys){}.swap(state->queue_path_keys);
         (*app)->invoke_close_queue_menu();
         state->task_rows->set_vector({});
+        awj::ui::sync_queue_formats(**app, state->task_rows);
         state->failed_paths.clear();
         refresh_linux_queue_counts(**app, state->task_rows);
         (*app)->set_selected_queue_index(-1);
@@ -3582,8 +3588,8 @@ int awj::studio::run_studio_ui() {
             to_shared(awj::compat::format("配置错误：{}", cfg.error())));
         return;
       }
-      auto retry_paths = state->failed_paths;
-      auto files = build_linux_queue_files(*cfg, state->queue_files, &retry_paths);
+      auto files = build_linux_queue_files(*cfg, state->queue_files, &state->failed_paths,
+                                           awj::ui::queue_filter(**app));
       if (!files) {
         (*app)->set_status_text(
             to_shared(awj::compat::format("重试准备失败：{}", files.error())));
@@ -3607,11 +3613,11 @@ int awj::studio::run_studio_ui() {
       (*app)->set_running(true);
       (*app)->set_progress(0.0f);
       (*app)->set_status_text(to_shared(
-          awj::compat::format("正在重试 {} 个失败项…", retry_paths.size())));
+          awj::compat::format("正在重试 {} 个失败项…", files->size())));
       auto rows = state->task_rows;
       state->worker = awj::compat::scoped_worker(
           [weak, state, rows, generation, cfg = std::move(*cfg),
-           retry_paths = std::move(retry_paths), manifest_path = *manifest](
+           manifest_path = *manifest](
               awj::compat::stop_token token) mutable {
             auto progress = [weak, state, rows, generation](
                                 const awj::BatchProgress& event) {
@@ -3790,7 +3796,8 @@ int awj::studio::run_studio_ui() {
         (*app)->set_status_text(to_shared("队列为空，请先输入、选择或拖入图片。"));
         return;
       }
-      auto files = build_linux_queue_files(*cfg, state->queue_files);
+      auto files = build_linux_queue_files(*cfg, state->queue_files, nullptr,
+                                           awj::ui::queue_filter(**app));
       if (!files) {
         (*app)->set_status_text(
             to_shared(awj::compat::format("队列准备失败：{}", files.error())));
