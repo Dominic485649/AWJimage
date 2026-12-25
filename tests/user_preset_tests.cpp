@@ -122,6 +122,25 @@ void priority_and_migration_checks(const fs::path& directory) {
     args.insert(args.begin(), {L"--preset-file", path.wstring()});
     return awj::parse_arguments_with_user_preset(args);
   };
+  {
+    auto custom = preset;
+    custom.formats[0].aom_params = require(awj::parse_aom_params("deltaq-strength=150:sb-size=64"));
+    require(awj::save_user_preset(custom, true));
+    auto loaded = require(awj::load_user_preset_file(path));
+    const auto ui_only = require(awj::resolve_user_preset_ui_config(loaded, awj::default_app_config()));
+    check(awj::format_aom_params(ui_only.aom_params) == "deltaq-strength=150:sb-size=64",
+          "GUI lost format-specific AOM settings");
+    loaded.cli_args_low_priority = {"--aom-params", "deltaq-strength=75:sharpness=3"};
+    loaded.cli_args_high_priority = {"--aom-params", "delta-lf-mode=0"};
+    require(awj::save_user_preset(loaded, true));
+    auto merged = require(cli({L"--aom-params", L"sb-size=dynamic:delta-lf-mode=1"}));
+    const auto worker = require(awj::parse_arguments(awj::conversion_arguments_from_config(merged.config)));
+    check(awj::format_aom_params(worker.config.aom_params) ==
+          "delta-lf-mode=0:deltaq-strength=150:sb-size=dynamic:sharpness=3",
+          "AOM preset priorities or worker serialization changed");
+    check(!awj::parse_aom_params("sharpness=2:") && !awj::parse_aom_params("alpha:tune=iq") &&
+          !awj::parse_aom_params("sb-size=1"), "Invalid AOM syntax accepted");
+  }
   preset.cli_args_low_priority = {"--quality", "30", "--timeout", "7", "--strip"};
   preset.cli_args_high_priority = {"--quality", "90", "--timeout", "11",
       "--avif-progressive", "--animation-tune", "psnr", "--keyframe", "12"};

@@ -49,6 +49,7 @@ struct PresetFormat {
   std::optional<int> bit_depth{};
   std::optional<int> speed{};
   AvifEncoderMode avif_encoder{AvifEncoderMode::automatic};
+  AomParams aom_params{};
   ColorRepresentation color_representation{
       ColorRepresentation::yuv};
   ChromaMode chroma_mode{ChromaMode::auto_keep};
@@ -449,7 +450,7 @@ awj::compat::expected<void, std::string> load_size_limit(const Json& object,
 }
 
 awj::compat::expected<void, std::string> load_format(const Json& object,
-                                              PresetFormat& target) {
+                                              PresetFormat& target, OutputFormat format) {
   if (!object.is_object()) {
     return awj::compat::unexpected{awj::message("预设 formats 中的格式值必须是对象。", "Preset formats must contain objects.")};
   }
@@ -485,6 +486,18 @@ awj::compat::expected<void, std::string> load_format(const Json& object,
   auto avif = parse_avif_encoder_value(object, "avif_encoder", target.avif_encoder);
   if (!avif) return awj::compat::unexpected{avif.error()};
   target.avif_encoder = *avif;
+  if (const auto it = object.find("aom_params"); it != object.end()) {
+    if (format != OutputFormat::avif) return awj::compat::unexpected{message(
+        "aom_params 只能用于 formats.avif。", "aom_params requires formats.avif.")};
+    if (!it->is_string()) return awj::compat::unexpected{message(
+        "预设 aom_params 必须是字符串。", "Preset aom_params must be a string.")};
+    const auto text = it->get<std::string>();
+    if (!text.empty()) {
+      auto parsed = parse_aom_params(text);
+      if (!parsed) return awj::compat::unexpected{parsed.error()};
+      target.aom_params = std::move(*parsed);
+    }
+  }
   auto representation = parse_color_representation_value(
       object, "color_representation", target.color_representation);
   if (!representation) return awj::compat::unexpected{representation.error()};
@@ -548,6 +561,8 @@ Json preset_json(const UserPreset& preset) {
                 {"formats", Json::object()}};
   for (std::size_t i = 0; i < preset.formats.size(); ++i)
     document["formats"][std::string{format_keys[i]}] = format_json(preset.formats[i]);
+  const auto& params = preset.formats[format_slot(OutputFormat::avif)].aom_params;
+  if (!params.empty()) document["formats"]["avif"]["aom_params"] = format_aom_params(params);
   return document;
 }
 
@@ -868,6 +883,7 @@ PresetFormat preset_format_from_config(const AppConfig& config) {
   preset.bit_depth = config.bit_depth;
   preset.speed = config.speed;
   preset.avif_encoder = config.avif_encoder;
+  if (config.output_format == OutputFormat::avif) preset.aom_params = config.aom_params;
   if (config.color_representation != ColorRepresentation::automatic) preset.color_representation = config.color_representation;
   preset.chroma_mode = config.chroma_mode;
   preset.alpha_policy = config.alpha_policy;
@@ -897,6 +913,8 @@ AppConfig config_from_user_preset(const UserPreset& preset,
   config.bit_depth = source.bit_depth;
   config.speed = source.speed;
   config.avif_encoder = source.avif_encoder;
+  config.quality_explicit = true;
+  if (format == OutputFormat::avif) merge_aom_params(config.aom_params, source.aom_params);
   config.color_representation = supports_color_selection(format) ? source.color_representation : ColorRepresentation::automatic;
   config.chroma_mode = source.chroma_mode;
   config.alpha_policy = source.alpha_policy;
@@ -985,7 +1003,8 @@ awj::compat::expected<UserPreset, std::string> load_user_preset_file(
         const auto stored = key == "jpg" && !formats.contains(key) && formats.contains("jpgli")
             ? std::string{"jpgli"} : key;
         if (!formats.contains(stored)) continue;
-        if (auto result = preset_detail::load_format(formats.at(stored), preset.formats[i]); !result)
+        if (auto result = preset_detail::load_format(formats.at(stored), preset.formats[i],
+                                                    preset_detail::format_from_slot(i)); !result)
           return awj::compat::unexpected{awj::message_format("预设 {}：{}",
         "Preset {}. {}", key, result.error())};
       }
@@ -1148,7 +1167,9 @@ awj::compat::expected<ParseResult, std::string> parse_arguments_with_user_preset
 
 awj::compat::expected<AppConfig, std::string> resolve_user_preset_ui_config(
     const UserPreset& preset, const AppConfig& ui) {
-  if (preset.cli_args_high_priority.empty() && preset.cli_args_low_priority.empty()) return ui;
+  const auto& avif_params = preset.formats[preset_detail::format_slot(OutputFormat::avif)].aom_params;
+  if (preset.cli_args_high_priority.empty() && preset.cli_args_low_priority.empty() &&
+      (ui.output_format != OutputFormat::avif || avif_params.empty())) return ui;
   auto low = preset_detail::parse_cli_layer(preset.cli_args_low_priority,
       "cli_args_low_priority", default_app_config());
   if (!low) return awj::compat::unexpected{low.error()};
@@ -1162,6 +1183,7 @@ awj::compat::expected<AppConfig, std::string> resolve_user_preset_ui_config(
   const auto slot = preset_detail::format_slot(format);
   visible.formats[slot] = format == ui.output_format ? preset_format_from_config(ui)
                                                     : preset.formats[slot];
+  if (format == OutputFormat::avif) visible.formats[slot].aom_params = avif_params;
   auto base = config_from_user_preset(visible, format, std::move(low->config));
   base.input_path = ui.input_path;
   base.output_dir = ui.output_dir;

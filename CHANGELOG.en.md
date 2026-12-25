@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.5 - 2026-12-24
+
+### AVIF encoding
+
+- Lossy AVIF stills now default to `deltaq-strength=125`. Use `--aom-params "deltaq-strength=100"` to retain the previous strength.
+- Stills and animations now use SharpYUV by default when converting RGB to 4:2:0. This step is skipped for 4:4:4, 4:2:2 and direct YUV input.
+- The CLI, SDK and JSONC presets now accept AOM options. The GUI applies them when loading a preset. Explicit AWJ options take priority, and AWJ warns when it skips conflicting settings.
+
 ## 1.5.4 - 2026-12-23
 
 ### Encode queue

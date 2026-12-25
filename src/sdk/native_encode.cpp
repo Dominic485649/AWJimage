@@ -187,6 +187,7 @@ awj_status encode_with_backend(awj::compat::stop_token operation_stop, const awj
   auto encoded = encode(backend, operation_stop);
   if (!encoded) return fail(operation_stop.stop_requested() ? AWJ_CANCELLED : AWJ_UNSUPPORTED, encoded.error());
   if (!encoded->visual_quality_target_met) output.flags |= AWJ_RESULT_VISUAL_QUALITY_MISSED;
+  output.aom_warning = std::move(encoded->diagnostics.aom_warning);
   output.bytes = std::move(encoded->encoded.bytes);
   // 第三方编码器可能内部转换/暂存；不能把不可观测的工作缓冲宣称为零复制。
   output.diagnostics.encoder_internal_copies_known = 0;

@@ -233,10 +233,25 @@ int main() {
     CHECK(still && still->image.height == 100 && still->image.width < 100);
     awj_result_release(result);
     conversion.flags = 0;
+    for (const auto* invalid_option : {"sb-siz=64", "delta-lf-mode=2", "film-grain-table=file",
+                                      "second-pass-log=out", "partition-info-path=dir"}) {
+      const char* bad_aom[] = {"-f", "avif", "--aom-params", invalid_option};
+      set(bad_aom);
+      CHECK(awj_validate_conversion(context, &conversion) == AWJ_INVALID_ARGUMENT);
+    }
     const char* avif[] = {"-f", "avif", "-q", "70", "--speed", "9", "--avif-encoder", "aom",
-                          "--color", "yuv", "--chroma", "420", "--alpha", "off", "--avif-progressive"};
+                          "--color", "yuv", "--chroma", "420", "--alpha", "off", "--avif-progressive",
+                          "--aom-params", "sb-size=128:deltaq-strength=150:delta-lf-mode=0:cpu-used=1"};
     set(avif);
+    std::string warnings;
+    conversion.user = &warnings;
+    conversion.message = [](void* user, const char* msg) { static_cast<std::string*>(user)->append(msg); };
+    CHECK(awj_validate_conversion(context, &conversion) == AWJ_OK);
     CHECK(awj_encode_ex(context, frame, &conversion, &result) == AWJ_OK);
+    CHECK(warnings.find("sb-size=128") != std::string::npos &&
+          warnings.find("cpu-used=1") != std::string::npos && warnings.find("deltaq-strength") == std::string::npos);
+    conversion.message = nullptr;
+    conversion.user = nullptr;
     awj_result_release(result);
     const char* webp[] = {"-f", "webp", "-q", "92", "--visual-quality", "45", "--visual-quality-fallback"};
     set(webp);

@@ -27,6 +27,7 @@ module;
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -43,6 +44,7 @@ module;
 #include <vector>
 
 #include <avif/avif.h>
+#include <aom/aomcx.h>
 #include "avif_primary_item_adapter.h"
 
 module awj.avif_aom_codec;
@@ -980,7 +982,9 @@ awj::compat::expected<RgbSource, std::string> rgb_source_for_encode(
   source.rgb.format = AVIF_RGB_FORMAT_RGBA;
   source.rgb.depth = bit_depth;
   source.rgb.ignoreAlpha = keep_alpha ? AVIF_FALSE : AVIF_TRUE;
-  source.rgb.chromaDownsampling = AVIF_CHROMA_DOWNSAMPLING_AVERAGE;
+  source.rgb.chromaDownsampling = avif_image->yuvFormat == AVIF_PIXEL_FORMAT_YUV420 &&
+      pixel_detail::sharp_yuv_transfer_supported(avif_image->transferCharacteristics)
+      ? AVIF_CHROMA_DOWNSAMPLING_SHARP_YUV : AVIF_CHROMA_DOWNSAMPLING_AVERAGE;
   const auto bytes_per_sample = bit_depth > 8 ? std::size_t{2} : std::size_t{1};
   const auto required_bytes = checked_strided_rgba_bytes(
       width, height, stride, "AVIF encoder", bytes_per_sample);
@@ -1154,6 +1158,8 @@ awj::compat::expected<ImageDimensions, std::string> probe_image_dimensions(
   return profile;
 }
 
+#include "avif_options.inc"
+
 }  // namespace avif_aom_detail
 
 bool avif_libavif_encoder_available(AvifEncoderMode mode) {
@@ -1281,7 +1287,9 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
   const PixelConversionRequest conversion{.format = target_format, .bit_depth = bit_depth,
       .matrix_coefficients = static_cast<int>(target_description.matrixCoefficients),
       .color_range = target_description.yuvRange == AVIF_RANGE_FULL ? 1 : 0,
-      .preserve_alpha = avif_aom_detail::preserve_alpha_for_encode(settings)};
+      .preserve_alpha = avif_aom_detail::preserve_alpha_for_encode(settings),
+      .sharp_yuv_transfer = target_description.transferCharacteristics,
+      .grid_conversion = settings.avif_grid_plan.has_value()};
   std::optional<ImageBuffer> converted_pixels;
   const auto conversion_started = avif_aom_detail::Clock::now();
   avif_aom_detail::GridSpill spill;
@@ -1293,7 +1301,8 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
   if (!to_disk && need_conversion) {
     const auto bytes = pixel_detail::destination_pixel_bytes(source_image.width,
         source_image.height, conversion, source_image.alpha_mode);
-    if (grid && hdr_cost::add(pixel_detail::resident_image_bytes(source_image), bytes) > budget) {
+    if (grid && hdr_cost::add(pixel_detail::resident_image_bytes(source_image),
+            hdr_cost::add(bytes, pixel_detail::grid_filter_bytes(source_image, conversion))) > budget) {
       if (settings.disk_spill == DiskSpill::deny)
         return awj::compat::unexpected{"AVIF Grid YUV 分配超过内存预算，已拒绝磁盘暂存。"};
       to_disk = true;
@@ -1321,6 +1330,7 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
   const int encoder_speed = std::clamp(settings.speed, 0, 10);
   const int total_encoder_threads = avif_aom_detail::codec_thread_count(
       per_file_thread_budget(settings.resources));
+  const auto options = avif_aom_detail::resolve_aom_options(settings, lossless, false);
   avif_aom_detail::AvifEncoder encoder{};
   const auto init_encoder = [&]() -> awj::compat::expected<void, std::string> {
     encoder.reset(avifEncoderCreate());
@@ -1331,26 +1341,7 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
     encoder->keyframeInterval = 1;
     encoder->maxThreads = total_encoder_threads;
 
-    const auto set_option = [&](std::string_view key, std::string_view value) -> awj::compat::expected<void, std::string> {
-      const avifResult option_result = avifEncoderSetCodecSpecificOption(
-          encoder.get(), std::string{key}.c_str(), std::string{value}.c_str());
-      if (option_result != AVIF_RESULT_OK) {
-        return awj::compat::unexpected{awj::compat::format("AVIF AOM 设置参数 {}={} 失败: {}",
-                                           key, value,
-                                           avif_aom_detail::avif_error(option_result, encoder.get()))};
-      }
-      return {};
-    };
-    if (auto set = set_option("row-mt", total_encoder_threads > 1 ? "1" : "0"); !set) {
-      return awj::compat::unexpected{set.error()};
-    }
-    if (!lossless && settings.avif_tune_iq) {
-      if (auto set = set_option("color:tune", "iq"); !set) {
-        return awj::compat::unexpected{set.error()};
-      }
-    }
-
-    return {};
+    return options.apply(encoder.get());
   };
   if (auto init = init_encoder(); !init) return awj::compat::unexpected{init.error()};
 
@@ -1676,6 +1667,7 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_with_current_setti
   }
   if (spill.file) diagnostics.integration_mode += "-disk";
   diagnostics.speed_mapping = avif_aom_detail::libavif_speed_mapping(actual_mode, encoder_speed);
+  diagnostics.aom_warning = options.warning;
   diagnostics.encoder_threads = total_encoder_threads;
   diagnostics.avif_layer_count = static_cast<int>(layer_plan->size());
   for (std::size_t i = 0; i < layer_plan->size(); ++i) {
@@ -1739,11 +1731,9 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_avif_animation(
   encoder->keyframeInterval = settings.avif_animation_keyframe;
   encoder->timescale = animation_timescale(info.durations);
   encoder->repetitionCount = info.repetitions;
-  if (!lossless && settings.avif_animation_tune != AvifAnimationTune::automatic) {
-    const auto option = avifEncoderSetCodecSpecificOption(encoder.get(), "color:tune",
-        settings.avif_animation_tune == AvifAnimationTune::ssim ? "ssim" : "psnr");
-    if (option != AVIF_RESULT_OK) return awj::compat::unexpected{avif_aom_detail::avif_error(option, encoder.get())};
-  }
+  const auto options = avif_aom_detail::resolve_aom_options(settings, lossless, true);
+  if (auto applied = options.apply(encoder.get()); !applied)
+    return awj::compat::unexpected{applied.error()};
   const bool limited = !encoding_defaults::current_memory_policy().unrestricted_memory && settings.resources.memory_limit_bytes != 0;
   const auto budget = limited
       ? (settings.memory_reservation ? settings.resources.memory_limit_bytes : resource_memory_budget(settings.resources)) : 0;
@@ -1827,6 +1817,7 @@ awj::compat::expected<NativeEncodeResult, std::string> encode_avif_animation(
   auto diagnostics = diagnostics_from_settings(applied_settings);
   diagnostics.encoder_id = "aom";
   diagnostics.integration_mode = "libavif-sequence";
+  diagnostics.aom_warning = options.warning;
   diagnostics.applied_bit_depth = depth;
   diagnostics.applied_chroma = chroma_mode_name(chroma);
   diagnostics.encoder_threads = encoder->maxThreads;

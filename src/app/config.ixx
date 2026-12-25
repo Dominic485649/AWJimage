@@ -27,6 +27,7 @@ module;
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <map>
 #include <new>
 #include <optional>
 #include <stdexcept>
@@ -356,6 +357,8 @@ const wchar_t* disk_spill_name(DiskSpill mode) noexcept {
   return mode == DiskSpill::deny ? L"deny" : mode == DiskSpill::force ? L"force" : L"auto";
 }
 
+#include "aom_params.inc"
+
 struct AppConfig {
   std::filesystem::path input_path{
       std::wstring{encoding_defaults::default_input_path}};
@@ -368,6 +371,8 @@ struct AppConfig {
   ChromaMode chroma_mode{ChromaMode::auto_keep};
   ColorRepresentation color_representation{ColorRepresentation::automatic};
   AvifEncoderMode avif_encoder{AvifEncoderMode::automatic};
+  AomParams aom_params{};
+  bool quality_explicit{};
   // AVIF 文件内容不变，只把完整输出后缀写成 .avif.png。
   bool append_png_suffix{};
   AlphaModePolicy alpha_policy{AlphaModePolicy::automatic};
@@ -1531,6 +1536,7 @@ awj::compat::expected<ParseResult, std::string> parse_arguments_impl(
         return awj::compat::unexpected{quality.error()};
       }
       cfg.quality = *quality;
+      cfg.quality_explicit = true;
       quality_was_set = true;
       continue;
     }
@@ -1739,6 +1745,14 @@ awj::compat::expected<ParseResult, std::string> parse_arguments_impl(
       continue;
     }
 
+    if (lower == L"--aom-params") {
+      const auto value = require_value(i, args[i]);
+      if (!value) return awj::compat::unexpected{value.error()};
+      auto parsed = parse_aom_params(config_detail::narrow_ascii(*value));
+      if (!parsed) return awj::compat::unexpected{parsed.error()};
+      merge_aom_params(cfg.aom_params, *parsed);
+      continue;
+    }
     if (lower == L"--avif-encoder") {
       const auto value = require_value(i, args[i]);
       if (!value) {
@@ -2195,6 +2209,7 @@ std::vector<std::wstring> conversion_arguments_from_config(const AppConfig& cfg)
   args.push_back(cfg.shell_close_on_finish ? L"--close-on-finish" : L"--no-close-on-finish");
   if (cfg.output_format == OutputFormat::avif) {
     push(L"--avif-encoder", ascii(avif_encoder_mode_name(cfg.avif_encoder)));
+    if (!cfg.aom_params.empty()) push(L"--aom-params", ascii(format_aom_params(cfg.aom_params)));
     push(L"--chroma", ascii(chroma_mode_name(cfg.chroma_mode)));
     push(L"--alpha", ascii(alpha_mode_policy_name(cfg.alpha_policy)));
     push(L"--animation-tune", std::wstring{avif_animation_tune_name(cfg.avif_animation_tune)});

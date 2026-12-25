@@ -1,8 +1,8 @@
 {
-  "awj_version": "1.5.4",
+  "awj_version": "1.5.5",
   "selected_at": "2026-12-08",
-  "reviewed_at": "2026-12-23",
-  "review_scope": "AWJ 1.5.4 更新编码队列界面，沿用 1.5.3 的编解码依赖和补丁。",
+  "reviewed_at": "2026-12-24",
+  "review_scope": "AWJ 1.5.5 更新 AVIF 参数和 RGB 降采样，沿用已有 libaom、libavif、SharpYUV 及其他依赖和补丁。当前 libaom 不启用 delta-lf-mode。",
   "policy": "Select latest stable upstream releases when preparing each AWJ version. Pin AOM to the official main commit selected for this AWJ version. Verify downloaded source archives and local patches by hash. Builds use immutable source pins.",
   "vcpkg_baseline": "085a2c3559229d0f0828d8eabc5d8acecefef2ba",
   "libultrahdr": {

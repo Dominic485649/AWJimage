@@ -48,6 +48,9 @@ struct PixelConversionRequest {
   int matrix_coefficients{6};
   int color_range{1};
   bool preserve_alpha{true};
+  // Transfer used by SharpYUV's filter only. This does not request tone mapping.
+  std::optional<int> sharp_yuv_transfer{};
+  bool grid_conversion{};
   bool tone_map_to_sdr{};
   std::optional<int> color_primaries{};
   std::optional<int> transfer_characteristics{};
@@ -71,6 +74,55 @@ bool pixels_match(const ImageBuffer& image, const PixelConversionRequest& reques
 }
 
 namespace pixel_detail {
+
+bool sharp_yuv_transfer_supported(int tc) noexcept {
+  // libavif maps unspecified (2) to sRGB. libsharpyuv rejects reserved CICP codes.
+  return tc == 1 || tc == 2 || (tc >= 4 && tc <= 18);
+}
+
+inline constexpr std::size_t grid_band_rows = 64;
+inline constexpr std::size_t sharp_overlap = 8; // Four iterations, one chroma row per side.
+
+// SharpYUV decides when to stop iterating across its whole input. Use the
+// same windows even when the disk writer requests smaller slices.
+avifResult sharp_yuv_bands(const ImageBuffer& source, avifRGBImage rgb, avifImage& dst,
+                           std::size_t first, std::size_t band_rows, awj::compat::stop_token stop) {
+  const auto end = first + dst.height;
+  auto* pixels = rgb.pixels - first * rgb.rowBytes;
+  for (auto y = first - first % band_rows; y < end; y += band_rows) {
+    if (stop.stop_requested()) break;
+    const auto top = y > sharp_overlap ? y - sharp_overlap : 0;
+    const auto bottom = std::min<std::size_t>(source.height, y + band_rows + sharp_overlap);
+    avifImage part{};
+    part.width = dst.width;
+    part.height = rgb.height = static_cast<std::uint32_t>(bottom - top);
+    part.depth = dst.depth;
+    part.yuvFormat = dst.yuvFormat;
+    part.yuvRange = dst.yuvRange;
+    part.colorPrimaries = dst.colorPrimaries;
+    part.transferCharacteristics = dst.transferCharacteristics;
+    part.matrixCoefficients = dst.matrixCoefficients;
+    rgb.pixels = pixels + top * rgb.rowBytes;
+    const auto status = avifImageRGBToYUV(&part, &rgb);
+    if (status == AVIF_RESULT_OK) {
+      const auto begin = std::max(y, first);
+      const auto limit = std::min(y + band_rows, end);
+      for (int c = AVIF_CHAN_Y; c <= AVIF_CHAN_A; ++c) {
+        auto* out = avifImagePlane(&dst, c);
+        if (!out) continue;
+        const auto step = c == AVIF_CHAN_U || c == AVIF_CHAN_V ? 2u : 1u;
+        const auto stride = avifImagePlaneRowBytes(&dst, c);
+        const auto* in = avifImagePlane(&part, c);
+        for (auto row = begin; row < limit; row += step)
+          std::memcpy(out + (row - first) / step * stride,
+                      in + (row - top) / step * avifImagePlaneRowBytes(&part, c), stride);
+      }
+    }
+    avifImageFreePlanes(&part, AVIF_PLANES_ALL);
+    if (status != AVIF_RESULT_OK) return status;
+  }
+  return AVIF_RESULT_OK;
+}
 
 // 几何准入与常规内存估算共用；bytes 为空时仍计入借用存储。
 // 平面同时拥有及借用存储时保守计入两者，因为 lease 可能对应另一块分配。
@@ -147,6 +199,17 @@ std::uint64_t destination_pixel_bytes(std::size_t width, std::size_t height,
   }
   if (request.preserve_alpha && source_alpha != AlphaMode::none) samples = hdr_cost::add(samples, pixels);
   return hdr_cost::multiply(samples, sample_bytes);
+}
+
+std::uint64_t grid_filter_bytes(const ImageBuffer& source, const PixelConversionRequest& request) noexcept {
+  if (request.format != PixelFormat::yuv420 || !request.sharp_yuv_transfer ||
+      !sharp_yuv_transfer_supported(*request.sharp_yuv_transfer) || source.geometry ||
+      source.pixel_format != PixelFormat::rgba || source.alpha_mode == AlphaMode::premultiplied ||
+      source.sample_representation != SampleRepresentation::unorm) return 0;
+  // libsharpyuv keeps two luma and two RGB residual buffers, plus row scratch.
+  const auto rows = std::min<std::size_t>(source.height, grid_band_rows + 2 * sharp_overlap);
+  const auto scratch = hdr_cost::multiply(source.width + source.width % 2, 7 * (rows + rows % 2) + 19);
+  return hdr_cost::add(scratch, destination_pixel_bytes(source.width, rows, request, source.alpha_mode));
 }
 
 awj::compat::expected<void, std::string> validate(const ImageBuffer& image) {
@@ -792,10 +855,22 @@ awj::compat::expected<ImageBuffer, std::string> convert_image_pixels(
       rgb.rowBytes = static_cast<std::uint32_t>(source.planes[0].stride);
       rgb.alphaPremultiplied = source.alpha_mode == AlphaMode::premultiplied ? AVIF_TRUE : AVIF_FALSE;
       rgb.ignoreAlpha = output.alpha_mode == AlphaMode::none ? AVIF_TRUE : AVIF_FALSE;
-      rgb.chromaDownsampling = AVIF_CHROMA_DOWNSAMPLING_AVERAGE;
+      // SharpYUV bypasses libavif's unpremultiply step.
+      const bool sharp = request.format == PixelFormat::yuv420 && !rgb.alphaPremultiplied &&
+          request.sharp_yuv_transfer && pixel_detail::sharp_yuv_transfer_supported(*request.sharp_yuv_transfer);
+      if (sharp) view->transferCharacteristics = static_cast<avifTransferCharacteristics>(*request.sharp_yuv_transfer);
+      rgb.chromaDownsampling = sharp
+          ? AVIF_CHROMA_DOWNSAMPLING_SHARP_YUV : AVIF_CHROMA_DOWNSAMPLING_AVERAGE;
       // libavif documents maxThreads as YUV -> RGB only. RGB -> YUV ignores
       // that field; keep this library path explicit rather than claiming it is parallel.
-      const auto converted = avifImageRGBToYUV(&*view, &rgb);
+      // Bound the filter's full-frame scratch for large stills. Grid always
+      // follows the same partitioning in memory and on disk.
+      const auto band_rows = request.grid_conversion ? pixel_detail::grid_band_rows : 256u;
+      const bool bands = sharp && (rows != source.height || (source.height > band_rows &&
+          (request.grid_conversion || source.height > 8u * 1024u * 1024u / source.width)));
+      const auto converted = bands
+          ? pixel_detail::sharp_yuv_bands(source, rgb, *view, first_row, band_rows, stop)
+          : avifImageRGBToYUV(&*view, &rgb);
       if (converted == AVIF_RESULT_OUT_OF_MEMORY && out_of_memory) *out_of_memory = true;
       if (converted != AVIF_RESULT_OK) return awj::compat::unexpected{std::string{"RGB 转 YUV 失败: "} + avifResultToString(converted)};
       if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};

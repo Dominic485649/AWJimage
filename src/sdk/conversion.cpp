@@ -26,6 +26,7 @@
 #endif
 
 import awj.config;
+import awj.avif_aom_codec;
 import awj.core;
 import awj.pipeline;
 import awj.preset;
@@ -304,6 +305,8 @@ awj_status convert(awj_context& context, Operation operation, const awj_conversi
   auto& config = parsed->config;
   if (auto valid = awj::validate_execution_config(config); !valid)
     return fail(AWJ_INVALID_ARGUMENT, valid.error());
+  if (auto valid = awj::avif_aom_detail::validate_aom_params(config); !valid)
+    return fail(AWJ_INVALID_ARGUMENT, valid.error());
   if (config.delete_source && !args.explicit_delete)
     return fail(AWJ_INVALID_ARGUMENT, "移入回收站需要调用方显式传入 --delete-source。");
   if (cli && !pipe.input && !parsed->input_was_set && config.input_path == awj::default_app_config().input_path)
@@ -322,6 +325,8 @@ awj_status convert(awj_context& context, Operation operation, const awj_conversi
   if (operation == Operation::validate) return AWJ_OK;
   ConversionDeadline deadline{context.stop.get_token(), config.encode_timeout_minutes, cli && !pipe.active()};
   const auto complete = [&](awj_status status) {
+    if (options.message && !output.aom_warning.empty())
+      options.message(options.user, output.aom_warning.c_str());
     if (deadline.finish()) return fail(AWJ_TIMEOUT, "编码超时，已请求停止本次转换。");
     return status;
   };

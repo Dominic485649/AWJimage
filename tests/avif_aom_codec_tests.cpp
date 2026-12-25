@@ -713,9 +713,13 @@ int verify_animation_sequence() {
     Frames frames; sequence_settings.quality = 70; sequence_settings.speed = 5;
     sequence_settings.resources.encoder_threads_per_file = 1;
     sequence_settings.avif_animation_tune = tune; sequence_settings.avif_animation_keyframe = 2;
+    sequence_settings.aom_params = *awj::parse_aom_params("tune=psnr:sb-size=64");
     auto lossy = awj::encode_avif_animation(frames, sequence_settings);
     if (!lossy || lossy->lossless) return fail(lossy ? "Lossy sequence unexpectedly lossless." : lossy.error());
+    if (lossy->diagnostics.aom_warning.empty() != (tune == awj::AvifAnimationTune::automatic))
+      return fail("Explicit animation tuning priority changed.");
   }
+  sequence_settings.aom_params.clear();
   {
     Frames frames;
     sequence_settings.bit_depth = 12;
@@ -816,13 +820,130 @@ int verify_gain_map_geometry_and_samples() {
   return 0;
 }
 
+int verify_grid_conversion() {
+  auto aom = awj::make_avif_image_encoder(awj::AvifEncoderMode::aom);
+  for (int depth : {8, 10, 12}) {
+    for (auto chroma : {awj::ChromaMode::yuv444, awj::ChromaMode::yuv422, awj::ChromaMode::yuv420}) {
+      auto trial = settings(depth, chroma, awj::AvifEncoderMode::aom);
+      trial.avif_grid_plan = awj::GridPlan{.cols = 2, .rows = 2, .tile_width = 96, .tile_height = 96,
+          .padded_width = 192, .padded_height = 192, .uses_padding = true};
+      trial.resources = {.file_parallelism = 1, .encoder_threads_per_file = 4, .global_thread_budget = 4};
+      trial.alpha_policy = awj::AlphaModePolicy::force;
+      trial.source_has_alpha_channel = true;
+      trial.encoder_supports_alpha = true;
+      trial.applied_alpha = "kept";
+      auto source = make_grid_test_image(174, 178);
+      // Saturated edges across strip boundaries expose missing SharpYUV neighbours.
+      if (chroma == awj::ChromaMode::yuv420) {
+        auto& pixels = source.planes[0].bytes;
+        for (std::size_t i = 0; i < pixels.size(); i += 4) {
+          pixels[i] = static_cast<std::byte>((i * 37u) & 255u);
+          pixels[i + 2] = static_cast<std::byte>(((i / 4u) * 73u) & 255u);
+        }
+      }
+      source.alpha_mode = awj::AlphaMode::straight;
+      source.planes[0].bytes[3] = std::byte{80};
+      const awj::PixelConversionRequest request{
+          .format = chroma == awj::ChromaMode::yuv444 ? awj::PixelFormat::yuv444 :
+                    chroma == awj::ChromaMode::yuv422 ? awj::PixelFormat::yuv422 : awj::PixelFormat::yuv420,
+          .bit_depth = depth, .sharp_yuv_transfer = 13, .grid_conversion = true};
+      auto whole = awj::convert_image_pixels(source, request);
+      if (!whole) return fail(whole.error());
+      const std::size_t step = chroma == awj::ChromaMode::yuv420 ? 46 : 64;
+      for (std::size_t y = 0; y < source.height; y += step) {
+        auto strip = awj::convert_image_pixels(source, request, {}, {}, nullptr, y,
+            std::min<std::size_t>(step, source.height - y));
+        if (!strip || strip->planes.size() != 4) return fail("Grid band conversion failed.");
+        for (std::size_t c = 0; c < strip->planes.size(); ++c) {
+          const auto first = (c == 1 || c == 2) && chroma == awj::ChromaMode::yuv420 ? y / 2 : y;
+          const auto& band = strip->planes[c];
+          if (std::memcmp(whole->planes[c].bytes.data() + first * whole->planes[c].stride,
+                          band.bytes.data(), band.bytes.size()))
+            return fail("Grid band did not match the full YUVA plane.");
+        }
+      }
+      auto memory = aom->encode(source, trial);
+      if (!memory) return fail(memory.error());
+      trial.disk_spill = awj::DiskSpill::force;
+      auto staged = aom->encode(source, trial);
+      if (!staged) return fail(staged.error());
+      if (staged->encoded.bytes != memory->encoded.bytes || staged->diagnostics.integration_mode != "libavif-grid-disk")
+        return fail("Grid staging changed encoded samples or metadata.");
+      if (depth == 10 && chroma == awj::ChromaMode::yuv444) {
+        // A finite allocation limit can reject the full YUV upfront. Use
+        // a separate multi-cell fixture below for successful AOM admission.
+        trial.resources.memory_limit_bytes = 300000;
+        trial.disk_spill = awj::DiskSpill::deny;
+        if (aom->encode(source, trial)) return fail("Grid deny exceeded the allocation limit.");
+        trial.disk_spill = awj::DiskSpill::automatic;
+        trial.resources.memory_limit_bytes = 0;
+        trial.consumable = &source;
+        auto retried = aom->encode(source, trial);
+        if (!retried || retried->encoded.bytes != memory->encoded.bytes || !source.planes.empty())
+          return fail(retried ? "Grid Auto ownership or bytes mismatch." : retried.error());
+      }
+    }
+  }
+
+  return 0;
+}
+
+int verify_aom_options() {
+  auto encoder = awj::make_avif_image_encoder(awj::AvifEncoderMode::aom);
+  auto image = make_alpha_quality_test_image();
+  auto cfg = settings(8, awj::ChromaMode::yuv420, awj::AvifEncoderMode::aom);
+  cfg.applied_alpha = "kept";
+  cfg.source_has_alpha_channel = true;
+  cfg.encoder_supports_alpha = true;
+  auto defaults = encoder->encode(image, cfg);
+  if (!defaults) return fail(defaults.error());
+  cfg.aom_params = *awj::parse_aom_params("deltaq-strength=125:delta-lf-mode=0:sb-size=128");
+  auto explicit_defaults = encoder->encode(image, cfg);
+  if (!explicit_defaults || explicit_defaults->encoded.bytes != defaults->encoded.bytes ||
+      explicit_defaults->diagnostics.aom_warning.find("sb-size=128") == std::string::npos ||
+      explicit_defaults->diagnostics.aom_warning.find("delta-lf-mode") != std::string::npos)
+    return fail(explicit_defaults ? "IQ conflict or defaults mismatch" : explicit_defaults.error());
+  cfg.aom_params = *awj::parse_aom_params("delta-lf-mode=1");
+  auto guarded = encoder->encode(image, cfg);
+  if (!guarded || guarded->encoded.bytes != defaults->encoded.bytes ||
+      guarded->diagnostics.aom_warning.find("delta-lf-mode=1") == std::string::npos)
+    return fail(guarded ? "Unsafe delta LF request was not skipped" : guarded.error());
+  cfg.aom_params = *awj::parse_aom_params("sb-size=128:deltaq-mode=0:sharpness=0:delta-lf-mode=0");
+  auto custom = encoder->encode(image, cfg);
+  if (!custom || !custom->diagnostics.aom_warning.empty() || custom->encoded.bytes == defaults->encoded.bytes)
+    return fail(custom ? "Compatible AOM options did not reach the encoder" : custom.error());
+  cfg.quality = 100;
+  cfg.chroma_mode = awj::ChromaMode::yuv444;
+  cfg.aom_params = *awj::parse_aom_params("sb-size=64:lossless=0:cq-level=40");
+  auto lossless = encoder->encode(image, cfg);
+  if (!lossless || !lossless->lossless || lossless->diagnostics.aom_warning.find("cq-level") == std::string::npos)
+    return fail(lossless ? "Lossless override not protected" : lossless.error());
+  for (auto fmt : {awj::PixelFormat::yuv420, awj::PixelFormat::yuv422, awj::PixelFormat::yuv444}) {
+    awj::PixelConversionRequest request{.format = fmt};
+    auto average = awj::convert_image_pixels(image, request);
+    request.sharp_yuv_transfer = 13;
+    auto sharp = awj::convert_image_pixels(image, request);
+    if (!average || !sharp) return fail(sharp ? average.error() : sharp.error());
+    const bool changed = average->planes[1].bytes != sharp->planes[1].bytes;
+    if (changed != (fmt == awj::PixelFormat::yuv420) || average->planes[3].bytes != sharp->planes[3].bytes)
+      return fail("SharpYUV changed the wrong planes or sampling mode.");
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view{argv[1]} == "--aom-options-only") {
+    if (const int rc = verify_aom_options(); rc != 0) return rc;
+    if (const int rc = verify_animation_sequence(); rc != 0) return rc;
+    return verify_grid_conversion();
+  }
   if (const int rc = verify_thread_budget_policy(); rc != 0) return rc;
   const bool budget_only = argc >= 2 && std::string_view{argv[1]} == "--thread-budget-only";
   const auto test_root = budget_only && argc >= 3 ? std::filesystem::path{argv[2]}
       : std::filesystem::current_path() / "results" / "codec-thread-budget";
   if (const int rc = verify_large_sequence_budgets(test_root); rc != 0) return rc;
   if (budget_only) return 0;
+  if (const int rc = verify_aom_options(); rc != 0) return rc;
   if (const int rc = verify_iq_intra_tool_defaults(); rc != 0) return rc;
   if (const int rc = verify_gain_map_geometry_and_samples(); rc != 0) return rc;
   if (const int rc = verify_animation_sequence(); rc != 0) return rc;
@@ -1125,59 +1246,7 @@ int main(int argc, char** argv) {
     return fail(grid_encoded ? "AOM grid diagnostics invalid." : grid_encoded.error());
   }
 
-  for (int depth : {8, 10, 12}) {
-    for (auto chroma : {awj::ChromaMode::yuv444, awj::ChromaMode::yuv422, awj::ChromaMode::yuv420}) {
-      auto trial = settings(depth, chroma, awj::AvifEncoderMode::aom);
-      trial.avif_grid_plan = awj::GridPlan{.cols = 2, .rows = 2, .tile_width = 96, .tile_height = 96,
-          .padded_width = 192, .padded_height = 192, .uses_padding = true};
-      trial.resources = {.file_parallelism = 1, .encoder_threads_per_file = 4, .global_thread_budget = 4};
-      trial.alpha_policy = awj::AlphaModePolicy::force;
-      trial.source_has_alpha_channel = true;
-      trial.encoder_supports_alpha = true;
-      trial.applied_alpha = "kept";
-      auto source = make_grid_test_image(174, 178);
-      source.alpha_mode = awj::AlphaMode::straight;
-      source.planes[0].bytes[3] = std::byte{80};
-      const awj::PixelConversionRequest request{
-          .format = chroma == awj::ChromaMode::yuv444 ? awj::PixelFormat::yuv444 :
-                    chroma == awj::ChromaMode::yuv422 ? awj::PixelFormat::yuv422 : awj::PixelFormat::yuv420,
-          .bit_depth = depth};
-      auto whole = awj::convert_image_pixels(source, request);
-      if (!whole) return fail(whole.error());
-      for (std::size_t y = 0; y < source.height; y += 64) {
-        auto strip = awj::convert_image_pixels(source, request, {}, {}, nullptr, y,
-            std::min<std::size_t>(64, source.height - y));
-        if (!strip || strip->planes.size() != 4) return fail("Grid band conversion failed.");
-        for (std::size_t c = 0; c < strip->planes.size(); ++c) {
-          const auto first = (c == 1 || c == 2) && chroma == awj::ChromaMode::yuv420 ? y / 2 : y;
-          const auto& band = strip->planes[c];
-          if (std::memcmp(whole->planes[c].bytes.data() + first * whole->planes[c].stride,
-                          band.bytes.data(), band.bytes.size()))
-            return fail("Grid band did not match the full YUVA plane.");
-        }
-      }
-      auto memory = aom->encode(source, trial);
-      if (!memory) return fail(memory.error());
-      trial.disk_spill = awj::DiskSpill::force;
-      auto staged = aom->encode(source, trial);
-      if (!staged) return fail(staged.error());
-      if (staged->encoded.bytes != memory->encoded.bytes || staged->diagnostics.integration_mode != "libavif-grid-disk")
-        return fail("Grid staging changed encoded samples or metadata.");
-      if (depth == 10 && chroma == awj::ChromaMode::yuv444) {
-        // A finite allocation limit can reject the full YUV upfront. Use
-        // a separate multi-cell fixture below for successful AOM admission.
-        trial.resources.memory_limit_bytes = 300000;
-        trial.disk_spill = awj::DiskSpill::deny;
-        if (aom->encode(source, trial)) return fail("Grid deny exceeded the allocation limit.");
-        trial.disk_spill = awj::DiskSpill::automatic;
-        trial.resources.memory_limit_bytes = 0;
-        trial.consumable = &source;
-        auto retried = aom->encode(source, trial);
-        if (!retried || retried->encoded.bytes != memory->encoded.bytes || !source.planes.empty())
-          return fail(retried ? "Grid Auto ownership or bytes mismatch." : retried.error());
-      }
-    }
-  }
+  if (const int rc = verify_grid_conversion(); rc != 0) return rc;
 
   {
     auto trial = settings(10, awj::ChromaMode::yuv444, awj::AvifEncoderMode::aom);

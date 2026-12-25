@@ -73,7 +73,8 @@ struct GridSpill {
     const auto factor = pixel_detail::subsampling(request.format);
     const std::size_t sample = request.bit_depth > 8 ? 2 : 1;
     const auto budget = resource_memory_budget(settings.resources);
-    const auto live = pixel_detail::resident_image_bytes(source);
+    const auto live = hdr_cost::add(pixel_detail::resident_image_bytes(source),
+        copy ? 0 : pixel_detail::grid_filter_bytes(source, request));
     const auto channels = request.preserve_alpha && source.alpha_mode != AlphaMode::none ? 4u : 3u;
     cells.resize(static_cast<std::size_t>(plan.cols) * plan.rows);
     for (std::size_t i = 0; i < cells.size(); ++i) {
@@ -103,7 +104,7 @@ struct GridSpill {
       bool ok = true;
       for (std::size_t y = 0; y < source.height && ok;) {
         if (stop.stop_requested()) return awj::compat::unexpected{"任务已取消。"};
-        auto rows = std::min<std::size_t>(64, source.height - y);
+        auto rows = std::min<std::size_t>(pixel_detail::grid_band_rows, source.height - y);
         std::optional<ImageBuffer> band;
         if (!copy) {
           while (hdr_cost::add(live, pixel_detail::destination_pixel_bytes(

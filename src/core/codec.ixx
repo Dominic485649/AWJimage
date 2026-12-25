@@ -251,6 +251,7 @@ struct EncodeDiagnostics {
   std::uint64_t memory_budget_bytes{};
   bool used_decoder_fallback{};
   std::string visual_quality_search_trace{};
+  std::string aom_warning{};
   EncodeTimingDiagnostics timing{};
   RenditionDiagnostics rendition{};
 };
@@ -267,6 +268,8 @@ struct NativeEncodeSettings {
   ColorRepresentation color_representation{
       ColorRepresentation::yuv};
   AvifEncoderMode avif_encoder{AvifEncoderMode::automatic};
+  AomParams aom_params{};
+  bool quality_explicit{};
   AlphaModePolicy alpha_policy{AlphaModePolicy::automatic};
   ChromaMode requested_chroma_mode{ChromaMode::auto_keep};
   ColorRepresentation requested_color_representation{

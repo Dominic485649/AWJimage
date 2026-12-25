@@ -61,6 +61,20 @@ awj_status convert_cover(awj_context* ctx, const uint8_t* jpeg, uint64_t size,
 - `--color` 可选 source 跟随源。`--alpha` 支持 auto、force、off。`--gainmap` 支持 off、auto-1/16（默认）、auto-1/4、auto-full、force-1/16、force-1/4、force-full。强制生成要求 HDR 输入。原色、传递函数、矩阵和范围沿用 CLI 的 CICP 参数。
 - JPG 的 `--jpg-progressive` 默认 2，可选 0、1、2。禁用哈夫曼优化时同时传 `--jpg-progressive 0 --no-huffman`。AVIF 支持自动渐进或 2 到 4 层的尺寸、比例、质量与透明通道质量设置，动画支持调优与关键帧间隔。
 
+### AVIF 的 AOM 参数
+
+`awj_validate_conversion`、`awj_encode_ex`、`awj_transcode_image_ex` 和 `awj_run_cli` 通过已有的 `awj_conversion_options.argv` 接收参数。选项名和值各占一个 UTF-8 字符串，不加 shell 引号。
+
+```c
+const char *args[] = {"-f", "avif", "--aom-params", "sb-size=64:deltaq-strength=150"};
+awj_conversion_options options;
+awj_conversion_options_init(&options);
+options.argc = sizeof(args) / sizeof(args[0]);
+options.argv = args;
+```
+
+静态和动画共用透传设置，覆盖颜色、Alpha 和增益图。仅有损静态默认传入 `deltaq-strength=125`。当前版本会跳过 `delta-lf-mode=1` 并发出警告，以避免大图编码崩溃。RGB 转 4:2:0 默认使用 SharpYUV。显式 AWJ 设置优先，冲突警告由 `message` 回调接收。内存接口拒绝外部文件及多遍日志参数。参见 [AOM 参数和预设优先级](cli.md#avif-的-aom-参数)。
+
 ### 文件、预设、查询和 scRGB
 
 `awj_run_cli(ctx, &opt, input, size, &result)` 直接调用原生处理流程。常规文件及查询传入 `NULL, 0`，并把 `flags` 和 `copy_policy` 留为零。无需安装 AWJ 程序。该函数不更改标准输入输出或注册信号处理器。

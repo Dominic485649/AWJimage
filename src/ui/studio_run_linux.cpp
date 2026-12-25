@@ -3311,6 +3311,7 @@ int awj::studio::run_studio_ui() {
             preset->source_path = original.source_path;
             preset->cli_args_high_priority = original.cli_args_high_priority;
             preset->cli_args_low_priority = original.cli_args_low_priority;
+            preset->formats[0].aom_params = original.formats[0].aom_params;
             const auto original_ui = linux_parameter_params_from_user_preset(original);
             for (std::size_t i = 0; i < preset->formats.size(); ++i) {
               preset->formats[i].menu_strip_metadata = original.formats[i].menu_strip_metadata;

@@ -15,6 +15,7 @@
 #include <span>
 #include "../compat/stop_compat.h"
 #include <string_view>
+#include <string>
 #include <vector>
 
 struct awj_context {
@@ -39,6 +40,7 @@ struct awj_frame {
 };
 
 struct awj_result {
+  std::string aom_warning{};
   std::vector<std::byte> bytes{};
   uint32_t flags{};
   awj_diagnostics diagnostics{sizeof(awj_diagnostics), AWJ_ABI_VERSION, 0, 0, 0, 0, 0, 1};

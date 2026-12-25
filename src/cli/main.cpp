@@ -47,6 +47,7 @@
 #endif
 
 import awj.config;
+import awj.avif_aom_codec;
 import awj.core;
 #ifndef AWJ_MEMORY_CLI_ONLY
 import awj.pipeline;
@@ -269,6 +270,10 @@ int run_cli_args(std::vector<std::wstring> args) {
     }};
 #endif
     if (auto valid = awj::validate_execution_config(parsed->config); !valid) {
+      print_line(std::format("[FAIL] {}", valid.error()));
+      return 1;
+    }
+    if (auto valid = awj::avif_aom_detail::validate_aom_params(parsed->config); !valid) {
       print_line(std::format("[FAIL] {}", valid.error()));
       return 1;
     }

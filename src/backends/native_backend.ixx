@@ -1635,6 +1635,8 @@ NativeEncodeSettings settings_from_config(const AppConfig& cfg, ResourcePlan res
                               .chroma_mode = cfg.chroma_mode,
                               .color_representation = cfg.color_representation,
                               .avif_encoder = cfg.avif_encoder,
+                              .aom_params = cfg.aom_params,
+                              .quality_explicit = cfg.quality_explicit || cfg.visual_quality.has_value() || cfg.avif_layers.enabled(),
                               .alpha_policy = cfg.alpha_policy,
                               .requested_chroma_mode = cfg.chroma_mode,
                               .requested_color_representation =
@@ -2919,6 +2921,7 @@ class NativeBackend final {
     result.processed = true;
     result.ok = true;
     result.message = "OK";
+    append_success_warning(result, encoded.diagnostics.aom_warning);
     native_backend_detail::log_info_noexcept(logger_, [&] {
       return awj::compat::format("native encode ok: item={:04}", result.index + 1);
     });

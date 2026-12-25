@@ -97,6 +97,22 @@ This forces quality 90 and supplies a 30-minute timeout when none is set. Priori
 
 Put each flag and its value in separate strings. Keep a path containing spaces in one string. Each list allows 256 entries, 4096 bytes per entry and 16 KiB in total. Presets accept conversion options and cannot execute shell commands.
 
+## AOM options for AVIF
+
+Use `--aom-params` for still or animated AVIF. Separate key-value pairs with colons and omit the leading `--` on libaom names.
+
+```powershell
+.\AWJ.com -i .\photo.png -o .\out -f avif --aom-params "sb-size=64:deltaq-strength=100"
+```
+
+In JSONC presets, set `formats.avif.aom_params` to the same string. The GUI applies and preserves the field. Both preset argument arrays also accept `--aom-params`. AWJ merges individual keys in preset priority order. The last value wins within a layer. Explicit AWJ options such as `--speed` take priority over their AOM counterparts such as `cpu-used`. AOM options override adjustable defaults.
+
+- Options apply to color, alpha and HDR gain maps together. Omit channel prefixes. Lossy stills default to `deltaq-strength=125`. Animations keep their existing tuning. Each channel's encoding mode determines which settings take effect.
+- `deltaq-strength=125` scales local quantization adjustments to 125% of the baseline in `deltaq-mode=4` or `6`. It does not predict a percentage change in quality or file size. `delta-lf-mode=1` can crash the bundled libaom on large images. AWJ skips this setting and issues a warning.
+- Default IQ tuning uses Variance Boost, which requires 64×64 superblocks. AWJ warns and skips a conflicting `sb-size=128`. To use 128×128 blocks, pass `deltaq-mode=0:sb-size=128`, which disables Variance Boost and local filter adjustments that depend on delta Q.
+- Lossless stream copy bypasses encoding. Re-encoding preserves lossless constraints. AWJ warns about conflicting options and rejects invalid keys, invalid values, external files and pass logs. Use scalar options supported by the bundled libaom.
+- RGB to 4:2:0 conversion uses SharpYUV by default for stills and animations. It is skipped for 4:4:4, 4:2:2 and direct YUV input without conversion. Stills that require alpha unpremultiplication and images with unsupported transfer characteristics use regular conversion.
+
 ## Progressive AVIF
 
 Use `--avif-progressive` to show a preview before a still AVIF finishes loading. The preview has half the width and height and a color quality of 10. The final image uses the full output size and requested quality. Choose quality 10 or higher. Test your viewer first. Some display only the final layer or fail to open progressive files.

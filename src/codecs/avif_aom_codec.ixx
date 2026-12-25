@@ -21,6 +21,7 @@ import awj.resource_planner;
 export namespace awj {
 
 namespace avif_aom_detail {
+awj::compat::expected<void, std::string> validate_aom_params(const AppConfig& config);
 // Internal C++ budget policy, shared by the codec and its focused checks.
 int codec_thread_count(int requested_threads) noexcept;
 std::uint64_t sequence_decode_fixed_bytes(int decode_threads, bool has_alpha) noexcept;
