@@ -1,82 +1,82 @@
 {
   "schema": 2,
-  "sequence": 31,
+  "sequence": 32,
   "key_id": "release-2026",
-  "issued_at": "2026-12-23T13:30:17Z",
+  "issued_at": "2026-12-26T00:18:40Z",
   "expires_at": "2027-02-18T16:47:02Z",
   "entries": [
     {
-      "version": "1.5.4",
+      "version": "1.5.5",
       "channel": "stable",
-      "published_at": "2026-12-23T13:30:17Z",
-      "release_url": "https://github.com/Dominic485649/AWJimage/releases/tag/1.5.4",
+      "published_at": "2026-12-26T00:18:40Z",
+      "release_url": "https://github.com/Dominic485649/AWJimage/releases/tag/1.5.5",
       "minimum_updater_version": "1.0.13",
       "revoked": false,
       "assets": {
         "windows_x64_archive": {
           "archive": {
-            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
-            "size": 16688464,
-            "sha256": "c5982a3e36bae6c5f5785e16604204148cb47662860041a3b727fac37c24e8c1"
+            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Win.7z",
+            "size": 16703429,
+            "sha256": "7d1589bf9f8c3a054e393df034f2dd4f677c34a764eccdb52a3a5a7e3d1965cf"
           },
           "members": [
             {
               "path": "AWJ.com",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
-              "size": 23724544,
-              "sha256": "9bc3c50ed6befc6c85d1621d590b99122c0fee350ad90625c26b800a97c8dc87"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Win.7z",
+              "size": 23757824,
+              "sha256": "6d60e15459f79c74d00c3d58aae368f31f21d3629f13b12ca84ae2f2b5d968b5"
             },
             {
               "path": "AWJ.exe",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
-              "size": 30642688,
-              "sha256": "b08f664e8cb1dca61720bc02ce4998b06211388e5157488f7a76b14107ff9a88"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Win.7z",
+              "size": 30655488,
+              "sha256": "0e99e7d628e03496745c17e3b2bff550dd96e5ce4c7021a455a2d17c28eb6421"
             },
             {
               "path": "LICENSE",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Win.7z",
               "size": 35184,
               "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75"
             },
             {
               "path": "NOTICE.txt",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Win.7z",
-              "size": 198928,
-              "sha256": "0166919f8fd0d8c53331374119c2176c0644611c5892c445930a982c7d384bbe"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Win.7z",
+              "size": 198775,
+              "sha256": "ee4399032cce96f9aaffb7106249c03871327276611ea8e4efaa3152177d60fe"
             }
           ]
         },
         "linux_x64_archive": {
           "archive": {
-            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Linux.7z",
-            "size": 21502033,
-            "sha256": "5c2528a644a4fe90d7c2018de62c918c255ec473aef51a2017f530b480827c00"
+            "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Linux.7z",
+            "size": 21514169,
+            "sha256": "d416babed5cfeb3f7163477b666d9fa18cdf7eb6e59f5317f13dc6d4a13002de"
           },
           "members": [
             {
               "path": "AWJ",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Linux.7z",
-              "size": 77069240,
-              "sha256": "9c0f7beab51a738c9130d763603aa992ec6b0aa1890c07d387d7768485fccf0c"
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Linux.7z",
+              "size": 77114936,
+              "sha256": "60eb4f544a8f8fa12b2f7088433baa6d359f5dac061a8283270395c247aac77d"
             },
             {
               "path": "LICENSE",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Linux.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Linux.7z",
               "size": 35184,
               "sha256": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75"
             },
             {
               "path": "NOTICE.txt",
-              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.4/AWJ_Linux.7z",
+              "url": "https://github.com/Dominic485649/AWJimage/releases/download/1.5.5/AWJ_Linux.7z",
               "size": 197118,
-              "sha256": "5652c34ff12b6d5a6ab4d6a1c9a529733f95ad8511ec4d79090389454d88308c"
+              "sha256": "af4b9fda5b15a498afd2a49907eef1ab968b87ba5d57a3bafc8fafa1647f1d7c"
             }
           ]
         }
       },
       "changelog": {
-        "zh-CN": "### 编码队列\n\n- 新增「筛选」，可按源文件后缀多选格式。「开始转换」和「重试失败」只处理勾选的格式。未勾选的文件仍保留在队列中，重新勾选即可显示。\n- 筛选菜单列出队列中已有的格式，默认全选。`.jpg` 和 `.jpeg` 合并为「JPG」。转换或重试期间不能修改筛选条件。\n- 在表头右键菜单「显示列」中新增「后缀」列，默认隐藏。开启后可单独查看原始后缀，文件名仍完整显示。",
-        "en": "### Encode queue\n\n- Use **Filter** to select one or more input file extensions. **Start converting** and **Retry failed** apply only to the selected formats. Hidden files stay in the queue and reappear when you select their formats again.\n- The filter lists the formats in the queue and selects all of them by default. **JPG** includes both `.jpg` and `.jpeg`. The selection is locked during conversion and retries.\n- Right-click the table header and enable **Extension** under **Show columns** to see the original file extension alongside the full file name. The column is hidden by default."
+        "zh-CN": "### AVIF 编码\n\n- 有损静态 AVIF 默认使用 `deltaq-strength=125`。需要沿用原强度时，可指定 `--aom-params \"deltaq-strength=100\"`。\n- 静态图和动画从 RGB 转为 4:2:0 时默认使用 SharpYUV。4:4:4、4:2:2 和无需转换的 YUV 输入跳过此步骤。\n- CLI、SDK 和 JSONC 预设支持透传 AOM 参数。图形界面加载预设时会应用这些参数。显式 AWJ 选项优先，冲突项会被跳过并给出提示。",
+        "en": "### AVIF encoding\n\n- Lossy AVIF stills now default to `deltaq-strength=125`. Use `--aom-params \"deltaq-strength=100\"` to retain the previous strength.\n- Stills and animations now use SharpYUV by default when converting RGB to 4:2:0. This step is skipped for 4:4:4, 4:2:2 and direct YUV input.\n- The CLI, SDK and JSONC presets now accept AOM options. The GUI applies them when loading a preset. Explicit AWJ options take priority, and AWJ warns when it skips conflicting settings."
       }
     }
   ]
